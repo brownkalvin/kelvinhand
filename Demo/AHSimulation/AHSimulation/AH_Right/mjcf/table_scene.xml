@@ -1,0 +1,29 @@
+<mujoco model="amazing_hand_table_scene">
+  <!-- Pull in the official Amazing Hand model -->
+  <include file="robot.xml"/>
+
+  <visual>
+    <headlight diffuse="0.6 0.6 0.6" ambient="0.3 0.3 0.3" specular="0 0 0"/>
+  </visual>
+
+  <asset>
+    <texture name="grid" type="2d" builtin="checker" width="512" height="512"
+             rgb1="0.85 0.85 0.85" rgb2="0.75 0.75 0.75"/>
+    <material name="table_mat" texture="grid" texrepeat="10 10" reflectance="0.1"/>
+  </asset>
+
+  <worldbody>
+    <light pos="0 0 1.5" dir="0 0 -1" directional="true"/>
+
+    <!-- Flat table surface at z = 0 -->
+    <geom name="table" type="plane" size="0.5 0.5 0.05" pos="0 0 0"
+          material="table_mat" friction="0.6 0.005 0.0001"/>
+
+    <!-- 56mm (0.028m half-size) solid speedcube placeholder, 70g -->
+    <body name="test_cube" pos="0.0 0.08 0.20">
+      <freejoint name="cube_freejoint"/>
+      <geom name="cube_geom" type="box" size="0.028 0.028 0.028"
+            mass="0.070" rgba="0.9 0.2 0.2 1" friction="0.8 0.005 0.0001"/>
+    </body>
+  </worldbody>
+</mujoco>
