@@ -106,7 +106,7 @@ _randomizer = {
     "LeapCubeReorient": leap_cube_reorient.domain_randomize,
     "AeroCubeRotateZAxis": aero_hand_rotate_z.domain_randomize,
     "AmazingHandCubeReorient": amazing_hand_cube_reorient.domain_randomize,
-    "AmazingHandCubeRoll90Real": amazing_hand_cube_reorient.domain_randomize,
+    "AmazingHandCubeRoll90Real": amazing_hand_cube_reorient.domain_randomize_real,
     "AmazingHandCubeTurnU": amazing_hand_turn_u.domain_randomize,
     "AmazingHandCubeTurnUReal": amazing_hand_turn_u.domain_randomize_real,
     "AmazingHandCubeFlipYaw": amazing_hand_flip_cardinal.domain_randomize,

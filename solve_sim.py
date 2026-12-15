@@ -70,7 +70,6 @@ def build_cube_rotations() -> List[np.ndarray]:
 CUBE_ROTS = build_cube_rotations()
 RX_CW_90 = np.array([[1, 0, 0], [0, 0, -1], [0, 1, 0]], dtype=np.int32)
 RZ_CCW_90 = np.array([[0, -1, 0], [1, 0, 0], [0, 0, 1]], dtype=np.int32)
-# Among equally short routes, favor the roll skill to avoid long yaw chains.
 ORIENTATION_ACTIONS = {"roll": RX_CW_90, "yaw": RZ_CCW_90}
 ROOT = Path(__file__).resolve().parent
 ROLL_RUN = ROOT / "logs/AmazingHandCubeReorient-20261214-141830-reorient-roll90-warmstart.hA5lOZs7"
@@ -80,6 +79,11 @@ QUARTER_TURN = np.pi / 2.0
 DETENT_BOUNDARY = QUARTER_TURN / 2.0
 DETENT_SETTLE_ANGLE = 0.045
 DETENT_SETTLE_SPEED = 0.35
+ROLL_SETTLE_MIN_X = 0.082  # Roll90Real's wrist_x_min minus its 2 mm settle allowance.
+ROLL_SETTLE_MAX_Y_OFFSET = 0.005
+ROLL_LATE_SETTLE_STEPS = 100
+ROLL_LATE_SETTLE_ANGLE = np.deg2rad(4.5)
+WRIST_ROLL_TURN_RELAX_STEPS = 4
 
 
 def plan_reorientation(face_normal: Tuple[int, int, int], prefer: str = "roll") -> Tuple[str, ...]:
@@ -383,17 +387,22 @@ def main():
   parser.add_argument("--initial-orientation", type=int, choices=range(len(CUBE_ROTS)), default=0,
                       help="Initial whole-cube orientation index, with 0 as the identity")
   parser.add_argument("--k_detent", type=float, default=0.006, help="GAN i4 Leap magnet strength (N*m)")
-  parser.add_argument("--roll-action-scale", type=float, default=0.5,
-                      help="Roll policy motor-target increment scale in radians per control step")
+  parser.add_argument("--roll-action-scale", type=float,
+                      help="Override the Roll motor-target increment scale for every handoff")
   parser.add_argument("--turn-seat-xy-mm", type=float, default=12.0, help="Max XY offset (mm) from palm before TurnU; <=0 disables seat gate")
-  parser.add_argument("--turn-relax-steps", type=int, default=10, help="20Hz steps to ease fingers toward home pose before TurnU")
-  parser.add_argument("--turn-seat-min-dz-mm", type=float, default=-16.0, help="Min Z offset (mm) relative to palm before TurnU")
+  parser.add_argument("--roll-relax-steps", type=int, help="20Hz steps to ease fingers toward home pose before ROLL")
+  parser.add_argument("--yaw-relax-steps", type=int, default=10, help="20Hz steps to ease fingers toward home pose before YAW")
+  parser.add_argument("--turn-relax-steps", type=int,
+                      help="Override the number of 20Hz steps to ease fingers toward home before TurnU")
+  parser.add_argument("--turn-settle-steps", type=int,
+                      help="20Hz steps to hold half the current finger targets before TurnU")
+  parser.add_argument("--turn-seat-min-dz-mm", type=float, help="Min Z offset (mm) relative to palm before TurnU")
   parser.add_argument("--flip_tol_deg", type=float, default=20.0, help="Roll/yaw settling tolerance (deg)")
   parser.add_argument("--max_flip_steps", type=int, default=320, help="Max 20Hz steps per flip (16s)")
   parser.add_argument("--max_turn_steps", type=int, default=200, help="Max 20Hz steps per +90 turn (10s)")
   parser.add_argument("--demo-physics", action="store_true", help="Reproduce the archived solver with per-skill physics")
   parser.add_argument("--route-retries", type=int, default=0, help="Snapshot-based route retries for --demo-physics")
-  parser.add_argument("--prefer-reorientation", choices=ORIENTATION_ACTIONS, default="roll",
+  parser.add_argument("--prefer-reorientation", choices=ORIENTATION_ACTIONS,
                       help="Preferred skill when there are equally short routes")
   parser.add_argument("--out", type=Path, help="Output MP4 path")
   parser.add_argument("--no-video", action="store_true", help="Run physics without rendering")
@@ -401,13 +410,26 @@ def main():
   parser.add_argument("--yaw_ckpt", type=Path, help="Override the yaw checkpoint for the selected physics")
   parser.add_argument("--turnu_ckpt", type=Path, default=ROOT / "kelvinhand/checkpoints/turnU_dr_292m")
   args = parser.parse_args()
+  # Preserve the grip left by the previous skill for the realistic handoff.
+  if args.roll_relax_steps is None:
+    args.roll_relax_steps = 10 if args.demo_physics else 0
+  if args.turn_settle_steps is None:
+    args.turn_settle_steps = 10 if args.demo_physics else 0
+  if args.turn_seat_min_dz_mm is None:
+    # A flat split cube can rest at z=28.5 mm below the 45 mm grasp site.
+    args.turn_seat_min_dz_mm = -16.0 if args.demo_physics else -17.5
+  if args.prefer_reorientation is None:
+    args.prefer_reorientation = "roll" if args.demo_physics else "yaw"
   if not 0.0 < args.flip_tol_deg < 45.0:
     parser.error("--flip_tol_deg must be greater than 0 and less than 45")
   if args.route_retries < 0:
     parser.error("--route-retries must be nonnegative")
+  if min(args.roll_relax_steps, args.yaw_relax_steps, args.turn_relax_steps or 0,
+         args.turn_settle_steps) < 0:
+    parser.error("Relax and settle steps must be nonnegative")
   if args.k_detent <= 0.0:
     parser.error("--k_detent must be positive")
-  if not 0.0 < args.roll_action_scale <= 0.5:
+  if args.roll_action_scale is not None and not 0.0 < args.roll_action_scale <= 0.5:
     parser.error("--roll-action-scale must be greater than 0 and at most 0.5")
   if args.out is None:
     name = "solve_3turn_demo_replay.mp4" if args.demo_physics else "solve_realistic.mp4"
@@ -452,7 +474,6 @@ def main():
   if args.initial_orientation:
     print(f"Initial orientation: {args.initial_orientation} (whole cube rotated at setup)")
   print(f"Kociemba ({len(raw_solution)}): {' '.join(raw_solution)}")
-  print(f"Roll motor-target scale: {args.roll_action_scale:.3f} rad per control step")
 
   # Load MuJoCo scene
   xml_path = consts.ROOT_PATH / "xmls/scene_mjx_rubiks_U.xml"
@@ -484,8 +505,16 @@ def main():
   c_qadr, c_dadr = int(m.jnt_qposadr[c_jid]), int(m.jnt_dofadr[c_jid])
   u_jid = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, "layer_hinge")
   u_qadr, u_dadr = int(m.jnt_qposadr[u_jid]), int(m.jnt_dofadr[u_jid])
+  if not args.demo_physics:
+    for name in ("cube", "cube_layer_geom"):
+      m.geom(name).friction[:2] = (0.35, 0.05)
+    m.dof_frictionloss[u_dadr] = 0.001
+    m.opt.iterations = 20
+    m.opt.ls_iterations = 20
   palm_sid = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_SITE, "grasp_site")
   cube_sid = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_SITE, "cube_center")
+  roll_pos_adr = int(m.sensor("cube_position").adr[0])
+  roll_quat_adr = int(m.sensor("cube_orientation").adr[0])
   lowers = m.actuator_ctrlrange[:, 0].copy()
   uppers = m.actuator_ctrlrange[:, 1].copy()
   if args.demo_physics:
@@ -586,18 +615,57 @@ def main():
 
   def run_reorient(mode: str, move_idx: int, move_str: str) -> bool:
     nonlocal key, total_steps, dropped
+    relax_n = args.yaw_relax_steps if mode == "yaw" else args.roll_relax_steps
+    if relax_n > 0 and m.nkey > 0:
+      home_ctrl = np.clip(m.key_ctrl[0].copy(), lowers, uppers)
+      start_ctrl = np.clip(d.ctrl.copy(), lowers, uppers)
+      for r_i in range(1, relax_n + 1):
+        frac = r_i / float(relax_n)
+        d.ctrl[:] = (1.0 - frac) * start_ctrl + frac * home_ctrl
+        peak_twist = step_physics(turning=False)
+        total_steps += 1
+        capture(
+            f"Move {move_idx}/{len(move_plan)}: {move_str}  |  Mode: RELAX BEFORE {mode.upper()}",
+            f"Relax step: {r_i}/{relax_n}  |  Sim time: {total_steps * 0.05:5.1f}s",
+        )
+        if is_dropped():
+          dropped = True
+          print(f"  [Move {move_idx} {move_str}] DROPPED during pre-{mode.upper()} relax!")
+          return False
+        if not args.demo_physics and peak_twist >= DETENT_BOUNDARY:
+          print(f"  [Move {move_idx} {move_str}] Detent slipped during pre-{mode.upper()} relax")
+          return False
     set_contact_mode(mode)
+    roll_scale = args.roll_action_scale
+    if mode == "roll":
+      rel_mm = (d.site_xpos[cube_sid] - d.site_xpos[palm_sid]) * 1000.0
+      if roll_scale is None:
+        # Use smaller increments once the cube is seated below the palm site.
+        # The home keyframe starts the cube above the site.
+        roll_scale = 0.5 if args.demo_physics else (0.45 if rel_mm[2] > 0 else 0.375)
+      print(
+          f"  [Move {move_idx} {move_str}] ROLL start: "
+          f"rel_mm={rel_mm.round(1).tolist()}, "
+          f"u_ang={np.degrees(float(d.qpos[u_qadr])):+.1f} deg, scale={roll_scale:.3f}"
+      )
     rotation = ORIENTATION_ACTIONS[mode]
     goal_quat = mat_to_quat(rotation)
     cur_quat = d.qpos[c_qadr + 3 : c_qadr + 7].copy()
     hand_q = d.qpos[hand_qids].copy()
-    motor_targets = np.clip(d.ctrl.copy(), lowers, uppers)
-    qpos_err_hist = np.tile(hand_q - motor_targets, flip_hlen)
-    cpos_err = d.site_xpos[palm_sid] - d.qpos[c_qadr : c_qadr + 3]
-    cpos_err_hist = np.tile(cpos_err, flip_hlen)
-    xmat_diff = quat_to_mat(quat_mul(cur_quat, quat_inv(goal_quat))).ravel()[3:]
-    cori_err_hist = np.tile(xmat_diff, flip_hlen)
+    motor_targets = d.ctrl.copy()
+    qpos_err_hist = np.zeros(8 * flip_hlen)
+    cpos_err_hist = np.zeros(3 * flip_hlen)
+    cori_err_hist = np.zeros(6 * flip_hlen)
+    roll_pos = slice(roll_pos_adr, roll_pos_adr + 3)
+    roll_quat = slice(roll_quat_adr, roll_quat_adr + 4)
+    goal_inv = quat_inv(goal_quat)
+    qpos_err_hist[:8] = hand_q - motor_targets
+    cpos_err_hist[:3] = d.site_xpos[palm_sid] - d.sensordata[roll_pos]
+    cori_err_hist[:6] = quat_to_mat(
+        quat_mul(d.sensordata[roll_quat], goal_inv)
+    ).ravel()[3:]
     last_act = np.zeros(8, dtype=np.float32)
+    previous_act = last_act
     qpos_hist = np.tile(hand_q, 3)
     act_hist = np.zeros(24, dtype=np.float64)
     gyro_quat = cur_quat
@@ -618,7 +686,7 @@ def main():
       act_np = np.asarray(act, dtype=np.float64)
 
       if mode == "roll":
-        motor_targets = np.clip(motor_targets + act_np * args.roll_action_scale, lowers, uppers)
+        motor_targets = np.clip(d.ctrl + act_np * roll_scale, lowers, uppers)
       else:
         targets = np.clip(motor_targets + act_np * 0.45, lowers, uppers)
         motor_targets = 0.85 * targets + 0.15 * motor_targets
@@ -629,8 +697,8 @@ def main():
 
       hand_q = d.qpos[hand_qids].copy()
       cur_quat = d.qpos[c_qadr + 3 : c_qadr + 7].copy()
-      cpos_err = d.site_xpos[palm_sid] - d.qpos[c_qadr : c_qadr + 3]
-      xmat_diff = quat_to_mat(quat_mul(cur_quat, quat_inv(goal_quat))).ravel()[3:]
+      cpos_err = d.site_xpos[palm_sid] - d.sensordata[roll_pos]
+      xmat_diff = quat_to_mat(quat_mul(d.sensordata[roll_quat], goal_inv)).ravel()[3:]
 
       qpos_err_hist = np.roll(qpos_err_hist, 8)
       qpos_err_hist[:8] = hand_q - motor_targets
@@ -638,7 +706,8 @@ def main():
       cpos_err_hist[:3] = cpos_err
       cori_err_hist = np.roll(cori_err_hist, 6)
       cori_err_hist[:6] = xmat_diff
-      last_act = act_np
+      # CubeRoll90Real builds the observation before storing this step's action.
+      last_act, previous_act = previous_act, act_np
       qpos_hist = np.concatenate([hand_q, qpos_hist[:-8]])
       act_hist = np.concatenate([act_np, act_hist[:-8]])
       if (step + 1) % 2 == 0:
@@ -660,10 +729,28 @@ def main():
         return False
 
       speed = np.linalg.norm(d.qvel[c_dadr + 3 : c_dadr + 6])
-      layer_aligned = args.demo_physics or (
-          twist <= DETENT_SETTLE_ANGLE and abs(d.qvel[u_dadr]) <= DETENT_SETTLE_SPEED
+      # Give the roll time to settle near the detent center. A seated cube
+      # that stays a few degrees off-center can still enter TurnU safely.
+      layer_tolerance = (
+          ROLL_LATE_SETTLE_ANGLE
+          if mode == "roll" and step >= ROLL_LATE_SETTLE_STEPS
+          else DETENT_SETTLE_ANGLE
       )
-      settled = settled + 1 if error <= tol_rad and speed <= 2.2 and layer_aligned else 0
+      layer_aligned = args.demo_physics or (
+          twist <= layer_tolerance and abs(d.qvel[u_dadr]) <= DETENT_SETTLE_SPEED
+      )
+      seated = (
+          mode != "roll" or args.demo_physics
+          or (
+              d.sensordata[roll_pos][0] >= ROLL_SETTLE_MIN_X
+              and abs(d.site_xpos[cube_sid][1] - d.site_xpos[palm_sid][1])
+              <= ROLL_SETTLE_MAX_Y_OFFSET
+          )
+      )
+      if error <= tol_rad and speed <= 2.2 and layer_aligned and seated:
+        settled += 1
+      else:
+        settled = 0
       if settled >= 2:
         reindex_cube_to_identity(rotation)
         print(f"  [Move {move_idx} {move_str}] {mode.upper()} OK in {(step+1)*0.05:.2f}s "
@@ -671,61 +758,88 @@ def main():
         return True
 
     print(f"  [Move {move_idx} {move_str}] {mode.upper()} TIMEOUT "
-          f"(closest error={np.degrees(closest):.1f} deg, peak layer twist={np.degrees(max_twist):.1f} deg)")
+          f"(closest error={np.degrees(closest):.1f} deg, peak layer twist={np.degrees(max_twist):.1f} deg, "
+          f"cube={d.site_xpos[cube_sid].round(4).tolist()} m, "
+          f"hinge={np.degrees(float(d.qpos[u_qadr])):+.1f} deg)")
     return False
 
-  def run_turn_u(n_ccw: int, move_idx: int, move_str: str) -> bool:
+  def run_turn_u(n_ccw: int, move_idx: int, move_str: str, wrist_roll: bool) -> bool:
     nonlocal key, total_steps, dropped
     alignment_tol = np.deg2rad(args.flip_tol_deg)
     cube_quat = d.qpos[c_qadr + 3 : c_qadr + 7]
     if quat_angle_err(cube_quat, np.array([1.0, 0.0, 0.0, 0.0])) > alignment_tol:
       print(f"  [Move {move_idx} {move_str}] Whole-cube pose outside TurnU handoff tolerance")
       return False
-    rel_mm = (d.qpos[c_qadr : c_qadr + 3] - d.site_xpos[palm_sid]) * 1000.0
-    xy_mm = float(np.hypot(rel_mm[0], rel_mm[1]))
-    dz_mm = float(rel_mm[2])
-    if args.turn_seat_xy_mm > 0.0 and (xy_mm > args.turn_seat_xy_mm or dz_mm < args.turn_seat_min_dz_mm):
-      print(
-          f"  [Move {move_idx} {move_str}] Cube off-seat before TurnU "
-          f"(dx={rel_mm[0]:+.1f}, dy={rel_mm[1]:+.1f}, dz={dz_mm:+.1f} mm; "
-          f"xy={xy_mm:.1f}>{args.turn_seat_xy_mm:.1f} or dz<{args.turn_seat_min_dz_mm:.1f}) — rejecting route"
-      )
-      return False
-    if args.turn_relax_steps > 0 and m.nkey > 0:
+    relax_steps = args.turn_relax_steps
+    if relax_steps is None:
+      # A direct roll from the wrist can land centered while the fingers are
+      # still braced for the roll. Ease that grip before TurnU takes over.
+      relax_steps = 10 if args.demo_physics else (WRIST_ROLL_TURN_RELAX_STEPS if wrist_roll else 0)
+    cpos_before = d.site_xpos[cube_sid].copy()
+    if relax_steps > 0 and m.nkey > 0:
       home_ctrl = np.clip(m.key_ctrl[0].copy(), lowers, uppers)
       start_ctrl = np.clip(d.ctrl.copy(), lowers, uppers)
-      for r_i in range(1, args.turn_relax_steps + 1):
-        frac = r_i / float(args.turn_relax_steps)
+      for r_i in range(1, relax_steps + 1):
+        frac = r_i / float(relax_steps)
         d.ctrl[:] = (1.0 - frac) * start_ctrl + frac * home_ctrl
-        step_physics(turning=False)
+        peak_twist = step_physics(turning=False)
         total_steps += 1
         capture(
             f"Move {move_idx}/{len(move_plan)}: {move_str}  |  Mode: RELAX TO HOME",
-            f"Relax step: {r_i}/{args.turn_relax_steps}  |  Sim time: {total_steps * 0.05:5.1f}s",
+            f"Relax step: {r_i}/{relax_steps}  |  Sim time: {total_steps * 0.05:5.1f}s",
         )
         if is_dropped():
           dropped = True
           print(f"  [Move {move_idx} {move_str}] DROPPED during pre-TurnU relax!")
           return False
+        if not args.demo_physics and peak_twist >= DETENT_BOUNDARY:
+          print(f"  [Move {move_idx} {move_str}] Detent slipped during pre-TurnU relax")
+          return False
     set_contact_mode("turn")
-    cpos_init = d.site_xpos[cube_sid].copy()
-    ppos_init = d.site_xpos[palm_sid].copy()
-    print(
-        f"  [Move {move_idx} {move_str}] TurnU start: "
-        f"cube={np.round(cpos_init, 4).tolist()} palm={np.round(ppos_init, 4).tolist()} "
-        f"u_ang={np.degrees(float(d.qpos[u_qadr])):.1f} deg"
-    )
+    cpos_relaxed = d.site_xpos[cube_sid].copy()
+    if relax_steps:
+      print(
+          f"  [Move {move_idx} {move_str}] Pre-TurnU relax: "
+          f"{cpos_before.round(4).tolist()} -> {cpos_relaxed.round(4).tolist()} m "
+          f"(dx={(cpos_relaxed[0] - cpos_before[0]) * 1000:+.1f} mm)"
+      )
 
     # Brief pre-turn settle so a cube perched off-center after reorientation settles onto a firmer base.
     settle_targets = np.clip(0.5 * d.ctrl.copy(), lowers, uppers)
-    for _ in range(10):
+    for _ in range(args.turn_settle_steps):
       d.ctrl[:] = settle_targets
-      step_physics(turning=False)
+      peak_twist = step_physics(turning=False)
       total_steps += 1
+      capture(
+          f"Move {move_idx}/{len(move_plan)}: {move_str}  |  Mode: SETTLE BEFORE TURN U",
+          f"Sim time: {total_steps * 0.05:5.1f}s",
+      )
       if is_dropped():
         dropped = True
         print(f"  [Move {move_idx} {move_str}] DROPPED during pre-turn settle!")
         return False
+      if not args.demo_physics and peak_twist >= DETENT_BOUNDARY:
+        print(f"  [Move {move_idx} {move_str}] Detent slipped during pre-turn settle")
+        return False
+
+    cpos_init = d.site_xpos[cube_sid]
+    rel_mm = (cpos_init - d.site_xpos[palm_sid]) * 1000.0
+    xy_mm = float(np.hypot(rel_mm[0], rel_mm[1]))
+    print(
+        f"  [Move {move_idx} {move_str}] TurnU start: "
+        f"cube={cpos_init.round(4).tolist()} m, rel_mm={rel_mm.round(1).tolist()}, "
+        f"u_ang={np.degrees(float(d.qpos[u_qadr])):+.1f} deg"
+    )
+    if args.turn_seat_xy_mm > 0.0 and (
+        xy_mm > args.turn_seat_xy_mm or rel_mm[2] < args.turn_seat_min_dz_mm
+    ):
+      print(f"  [Move {move_idx} {move_str}] Cube off-seat before TurnU "
+            f"(xy={xy_mm:.1f} mm, dz={rel_mm[2]:+.1f} mm)")
+      return False
+    if quat_angle_err(d.qpos[c_qadr + 3 : c_qadr + 7],
+                      np.array([1.0, 0.0, 0.0, 0.0])) > alignment_tol:
+      print(f"  [Move {move_idx} {move_str}] Cube tilted during TurnU preparation")
+      return False
 
     hand_q = d.qpos[hand_qids].copy()
     motor_targets = np.clip(d.ctrl.copy(), lowers, uppers)
@@ -798,7 +912,10 @@ def main():
           return False
 
         if (detent_steps if final_realistic_turn else settle_steps) >= 6:
-          print(f"    Hinge settled at {np.degrees(u_ang):.1f} deg for target {np.degrees(target_ang):.0f} deg")
+          print(f"    Turn {turn_i + 1}/{n_ccw} settled at {np.degrees(u_ang):.1f} deg "
+                f"(target {np.degrees(target_ang):.0f} deg, "
+                f"cube={d.site_xpos[cube_sid].round(4).tolist()}, "
+                f"hand_q={hand_q.round(3).tolist()})")
           done_this_turn = True
           break
 
@@ -863,10 +980,11 @@ def main():
         print(f"  [Move {index + 1} {move}] Testing alternate route {' '.join(route)}")
       elif route:
         print(f"  [Move {index + 1} {move}] Reorientation route: {' '.join(route)}")
+      wrist_roll = route == ("roll",) and d.site_xpos[cube_sid][0] < ROLL_SETTLE_MIN_X
       if not all(run_reorient(action, index + 1, move) for action in route):
         continue
       assert cube.find_face_normal(face_color) == FACE_NORMALS["U"], "Wrong layer at handoff"
-      if not run_turn_u(turns, index + 1, move):
+      if not run_turn_u(turns, index + 1, move, wrist_roll):
         continue
       if index + 1 > most_moves_completed:
         most_moves_completed = index + 1

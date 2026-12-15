@@ -70,6 +70,7 @@ class CubeReorient(amazing_hand_base.AmazingHandEnv):
       self,
       config: Optional[config_dict.ConfigDict] = None,
       config_overrides: Optional[Dict[str, Union[str, int, list[Any]]]] = None,
+      xml_path: Optional[str] = None,
   ):
     super().__init__(
         xml_path=xml_path or consts.CUBE_XML.as_posix(),
@@ -645,13 +646,14 @@ def domain_randomize(model: mjx.Model, rng: jax.Array):
 
 def roll90_real_config() -> config_dict.ConfigDict:
   cfg = default_config()
+  cfg.roll90.enabled = True
   cfg.episode_length = 200          # 10s per single +90 deg +X roll
   cfg.detent_min = 0.005
   cfg.detent_max = 0.007
   cfg.settle_twist_rad = 0.21       # ~12 deg clean-hinge gate for +100 success
-  cfg.wrist_x_min = 0.068
-  cfg.reward_config.scales.slice_twist = -12.0   # quadratic: strong at 90 deg, tiny at <10 deg
-  cfg.reward_config.scales.wrist_guard = -15.0
+  cfg.wrist_x_min = 0.084
+  cfg.reward_config.scales.slice_twist = -18.0   # quadratic: strong at 90 deg, tiny at <10 deg
+  cfg.reward_config.scales.wrist_guard = -40.0
   return cfg
 
 
@@ -662,33 +664,21 @@ class CubeRoll90Real(CubeReorient):
   def _roll90_enabled(self) -> bool:
     return True
 
+  def _load_mj_model(self, xml_path: str) -> mujoco.MjModel:
+    # Keep the same finger collision geometry as the continuous solver.
+    return amazing_hand_base.AmazingHandEnv._load_mj_model(self, xml_path)
+
   def __init__(
       self,
       config: config_dict.ConfigDict = roll90_real_config(),
       config_overrides: Optional[Dict[str, Union[str, int, float, list[Any]]]] = None,
   ):
     xml_path = (consts.ROOT_PATH / "xmls" / "scene_mjx_rubiks_U.xml").as_posix()
-    amazing_hand_base.AmazingHandEnv.__init__(
-        self, xml_path=xml_path, config=config, config_overrides=config_overrides
+    super().__init__(
+        xml_path=xml_path, config=config, config_overrides=config_overrides
     )
-    self._post_init()
-
-    # Ensure _reset_pose_sensors / _home_sensors exist for roll90 reset path
-    if not hasattr(self, "_reset_pose_sensors") or not hasattr(self, "_home_sensors"):
-      import mujoco
-      d_tmp = mujoco.MjData(self._mj_model)
-      mujoco.mj_resetDataKeyframe(self._mj_model, d_tmp, 0)
-      mujoco.mj_forward(self._mj_model, d_tmp)
-      self._home_sensors = jp.array(d_tmp.sensordata)
-      self._reset_pose_sensors = {}
-      for sname in ("cube_position", "cube_orientation", "cube_goal_orientation"):
-        sid = self._mj_model.sensor(sname).id
-        adr = int(self._mj_model.sensor_adr[sid])
-        dim = int(self._mj_model.sensor_dim[sid])
-        self._reset_pose_sensors[sname] = slice(adr, adr + dim)
 
     # Match realistic unlocked-hinge physics: unified 0.35 friction + 0.001 frictionloss
-    import mujoco
     for gname in ("cube", "cube_layer_geom"):
       gid = mujoco.mj_name2id(self._mj_model, mujoco.mjtObj.mjOBJ_GEOM, gname)
       if gid >= 0:
@@ -699,14 +689,7 @@ class CubeRoll90Real(CubeReorient):
     self._mj_model.dof_frictionloss[self._layer_dof_adr] = 0.001
     self._mj_model.opt.iterations = 20
     self._mj_model.opt.ls_iterations = 20
-    try:
-      import mujoco_warp as mjw
-      self._mj_model.opt.warn_overflow &= ~(
-          int(mjw.OverflowType.ITERATIONS) | int(mjw.OverflowType.LS_ITERATIONS)
-      )
-    except Exception:
-      pass
-    self._mjx_model = mjx.put_model(self._mj_model, impl=self._config.impl)
+    self._mjx_model = mjx_env.put_model(self._mj_model, impl=self._config.impl)
 
   def reset(self, rng: jax.Array) -> mjx_env.State:
     rng, rng_det = jax.random.split(rng)
@@ -748,10 +731,12 @@ class CubeRoll90Real(CubeReorient):
     done = self._get_termination(data, state.info)
 
     speed = jp.linalg.norm(self.get_cube_angvel(data))
+    cube_pos = self.get_cube_position(data)
     settled = (
         (ori_error <= 0.35)
         & (speed <= 2.2)
         & (twist <= float(self._config.settle_twist_rad))
+        & (cube_pos[0] >= float(self._config.wrist_x_min) - 0.002)
         & ~done
     )
     state.info["settle_steps"] = jp.where(
@@ -773,7 +758,6 @@ class CubeRoll90Real(CubeReorient):
     obs = self._get_obs(data, state.info)
 
     rewards = self._get_reward(data, action, state.info, state.metrics, done, prev_ori_error)
-    cube_pos = self.get_cube_position(data)
     rewards["slice_twist"] = jp.square(twist)
     rewards["wrist_guard"] = jp.maximum(float(self._config.wrist_x_min) - cube_pos[0], 0.0)
     rewards = {
@@ -793,3 +777,46 @@ class CubeRoll90Real(CubeReorient):
 
     done = done.astype(reward_val.dtype)
     return state.replace(data=data, obs=obs, reward=reward_val, done=done)
+
+
+def domain_randomize_real(model: mjx.Model, rng: jax.Array):
+  """Randomize the split cube and hand used by Roll90Real."""
+  mj_model = CubeRoll90Real(config_overrides={"impl": model.impl.value}).mj_model
+  cube_bodies = np.array([mj_model.body(n).id for n in ("cube", "cube_layer")])
+  cube_geoms = np.array([mj_model.geom(n).id for n in ("cube", "cube_layer_geom")])
+  tips = np.array([mj_model.geom(n).id for n in consts.FINGERTIP_NAMES])
+  hand_dofs = mjx_env.get_qvel_ids(mj_model, consts.JOINT_NAMES)
+  hinge_dof = int(mj_model.jnt_dofadr[mj_model.joint("layer_hinge").id])
+
+  @jax.vmap
+  def randomize(key):
+    mass, cube_friction, tip_friction, hinge_damping, hinge_loss, kp, kd = (
+        jax.random.split(key, 7)
+    )
+    mass_scale = jax.random.uniform(mass, (), minval=0.85, maxval=1.15)
+    slide_friction = jax.random.uniform(cube_friction, (), minval=0.25, maxval=0.45)
+    tip_scale = jax.random.uniform(tip_friction, (len(tips),), minval=0.85, maxval=1.15)
+    geom_friction = model.geom_friction.at[cube_geoms, 0].set(slide_friction)
+    geom_friction = geom_friction.at[tips, 0].multiply(tip_scale)
+
+    hinge_scale = jax.random.uniform(hinge_damping, (), minval=0.8, maxval=1.2)
+    friction_loss = jax.random.uniform(hinge_loss, (), minval=0.0005, maxval=0.0015)
+    kp_scale = jax.random.uniform(kp, (model.nu,), minval=0.85, maxval=1.15)
+    kd_scale = jax.random.uniform(kd, (model.nu,), minval=0.85, maxval=1.15)
+    damping = model.dof_damping.at[hinge_dof].multiply(hinge_scale)
+    damping = damping.at[hand_dofs].multiply(kd_scale)
+    bias = model.actuator_biasprm.at[:, 1].multiply(kp_scale)
+    bias = bias.at[:, 2].multiply(kd_scale)
+    return {
+        "body_mass": model.body_mass.at[cube_bodies].multiply(mass_scale),
+        "body_inertia": model.body_inertia.at[cube_bodies].multiply(mass_scale),
+        "geom_friction": geom_friction,
+        "dof_damping": damping,
+        "dof_frictionloss": model.dof_frictionloss.at[hinge_dof].set(friction_loss),
+        "actuator_gainprm": model.actuator_gainprm.at[:, 0].multiply(kp_scale),
+        "actuator_biasprm": bias,
+    }
+
+  fields = randomize(rng)
+  in_axes = jax.tree.map(lambda _: None, model).tree_replace(dict.fromkeys(fields, 0))
+  return model.tree_replace(fields), in_axes
