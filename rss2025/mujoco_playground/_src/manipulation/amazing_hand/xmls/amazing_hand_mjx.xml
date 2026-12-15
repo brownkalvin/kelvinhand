@@ -143,6 +143,7 @@
                 <site group="3" name="closing_3 (1)_1_z" pos="-0.052 2.77556e-17 0.1" quat="1 0 -8.67362e-19 -8.27993e-17" />
                 <geom name="f1_prox_col" class="collision" type="capsule" pos="-0.0223108 -0.00229798 0.00512924" size="0.011059 0.010703" quat="0.709635 -0.00202129 0.704566 0.00106975" />
               </body>
+      <geom name="f1_mid_col" class="collision" type="capsule" pos="-0.0025 -0.0094 0.0036" size="0.0104 0.0145" quat="0.664971 0.240808 0.66395 -0.242889" />
               <geom name="f1_tip" class="tip" type="capsule" pos="0.0170061 -0.0164459 0.00224229" size="0.0097856 0.011285" quat="0.664971 0.240808 0.66395 -0.242889" />
               <site name="f1_tip" pos="0.032 -0.025 0.0023" group="4" />
             </body>
@@ -221,6 +222,7 @@
                 <site group="3" name="closing_3 (2)_1_z" pos="-0.052 2.77556e-17 0.1" quat="1 0 4.16334e-17 2.53344e-16" />
                 <geom name="f2_prox_col" class="collision" type="capsule" pos="-0.0223108 -0.00229798 0.00512924" size="0.011059 0.010703" quat="0.709635 -0.00202129 0.704566 0.00106975" />
               </body>
+      <geom name="f2_mid_col" class="collision" type="capsule" pos="-0.0025 -0.0094 0.0036" size="0.0104 0.0145" quat="0.664971 0.240808 0.66395 -0.242889" />
               <geom name="f2_tip" class="tip" type="capsule" pos="0.0170061 -0.0164459 0.00224229" size="0.0097856 0.011285" quat="0.664971 0.240808 0.66395 -0.242889" />
               <site name="f2_tip" pos="0.032 -0.025 0.0023" group="4" />
             </body>
@@ -299,6 +301,7 @@
                 <site group="3" name="closing_3 (3)_1_z" pos="-0.052 6.93889e-18 0.1" quat="1 -0 -0 2.99707e-19" />
                 <geom name="f3_prox_col" class="collision" type="capsule" pos="-0.0223108 -0.00229798 0.00512924" size="0.011059 0.010703" quat="0.709635 -0.00202129 0.704566 0.00106975" />
               </body>
+      <geom name="f3_mid_col" class="collision" type="capsule" pos="-0.0025 -0.0094 0.0036" size="0.0104 0.0145" quat="0.664971 0.240808 0.66395 -0.242889" />
               <geom name="f3_tip" class="tip" type="capsule" pos="0.0170061 -0.0164459 0.00224229" size="0.0097856 0.011285" quat="0.664971 0.240808 0.66395 -0.242889" />
               <site name="f3_tip" pos="0.032 -0.025 0.0023" group="4" />
             </body>
@@ -377,6 +380,7 @@
                 <site group="3" name="closing_3 (4)_1_z" pos="-0.052 7.80626e-18 0.1" quat="1 -0 -6.93889e-17 -1.53157e-18" />
                 <geom name="f4_prox_col" class="collision" type="capsule" pos="-0.0223108 -0.00229798 0.00512924" size="0.011059 0.010703" quat="0.709635 -0.00202129 0.704566 0.00106975" />
               </body>
+      <geom name="f4_mid_col" class="collision" type="capsule" pos="-0.0025 -0.0094 0.0036" size="0.0104 0.0145" quat="0.664971 0.240808 0.66395 -0.242889" />
               <geom name="f4_tip" class="tip" type="capsule" pos="0.0170061 -0.0164459 0.00224229" size="0.0097856 0.011285" quat="0.664971 0.240808 0.66395 -0.242889" />
               <site name="f4_tip" pos="0.032 -0.025 0.0023" group="4" />
             </body>

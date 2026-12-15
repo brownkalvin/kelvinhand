@@ -101,14 +101,21 @@ _USE_TB = flags.DEFINE_boolean(
 _DOMAIN_RANDOMIZATION = flags.DEFINE_boolean(
     "domain_randomization", False, "Use domain randomization"
 )
+_FULL_RESET = flags.DEFINE_boolean(
+    "full_reset", False, "Resample and reset all environment state after each episode."
+)
 _SEED = flags.DEFINE_integer("seed", 1, "Random seed")
 _NUM_TIMESTEPS = flags.DEFINE_integer(
     "num_timesteps", 1_000_000, "Number of timesteps"
 )
 _NUM_VIDEOS = flags.DEFINE_integer(
-    "num_videos", 1, "Number of videos to record after training."
+    "num_videos", 1, "Number of videos to record after training. Zero skips recording.",
+    lower_bound=0,
 )
 _NUM_EVALS = flags.DEFINE_integer("num_evals", 5, "Number of evaluations")
+_DETERMINISTIC_EVAL = flags.DEFINE_boolean(
+    "deterministic_eval", False, "Use deterministic actions during evaluation."
+)
 _REWARD_SCALING = flags.DEFINE_float("reward_scaling", 0.1, "Reward scaling")
 _EPISODE_LENGTH = flags.DEFINE_integer("episode_length", 1000, "Episode length")
 _NORMALIZE_OBSERVATIONS = flags.DEFINE_boolean(
@@ -292,6 +299,9 @@ def main(argv):
   env = registry.load(
       _ENV_NAME.value, config=env_cfg, config_overrides=env_cfg_overrides
   )
+  fixed_roll = env_cfg.get("roll90", {}).get("enabled", False)
+  if fixed_roll and ppo_params.action_repeat != 1:
+    raise ValueError("Fixed Roll90 requires one control step per policy action.")
   if _RUN_EVALS.present:
     ppo_params.run_evals = _RUN_EVALS.value
   if _LOG_TRAINING_METRICS.present:
@@ -336,12 +346,11 @@ def main(argv):
   if _LOAD_CHECKPOINT_PATH.value is not None:
     # Convert to absolute path
     ckpt_path = epath.Path(_LOAD_CHECKPOINT_PATH.value).resolve()
-    if ckpt_path.is_dir():
-      latest_ckpts = list(ckpt_path.glob("*"))
-      latest_ckpts = [ckpt for ckpt in latest_ckpts if ckpt.is_dir()]
-      latest_ckpts.sort(key=lambda x: int(x.name))
-      latest_ckpt = latest_ckpts[-1]
-      restore_checkpoint_path = latest_ckpt
+    if ckpt_path.is_dir() and not (ckpt_path / "ppo_network_config.json").is_file():
+      checkpoints = [p for p in ckpt_path.iterdir() if p.is_dir() and p.name.isdecimal()]
+      if not checkpoints:
+        raise ValueError(f"No numbered PPO checkpoints found in {ckpt_path}")
+      restore_checkpoint_path = max(checkpoints, key=lambda p: int(p.name))
       print(f"Restoring from: {restore_checkpoint_path}")
     else:
       restore_checkpoint_path = ckpt_path
@@ -385,6 +394,9 @@ def main(argv):
   if "num_eval_envs" in training_params:
     del training_params["num_eval_envs"]
 
+  wrap_env_fn = functools.partial(
+      wrapper.wrap_for_brax_training, full_reset=_FULL_RESET.value or fixed_roll
+  )
   train_fn = functools.partial(
       ppo.train,
       **training_params,
@@ -392,8 +404,9 @@ def main(argv):
       seed=_SEED.value,
       restore_checkpoint_path=restore_checkpoint_path,
       save_checkpoint_path=ckpt_path,
-      wrap_env_fn=wrapper.wrap_for_brax_training,
+      wrap_env_fn=wrap_env_fn,
       num_eval_envs=num_eval_envs,
+      deterministic_eval=_DETERMINISTIC_EVAL.value,
       vision=_VISION.value,
   )
 
@@ -413,7 +426,14 @@ def main(argv):
         writer.add_scalar(key, value, num_steps)
       writer.flush()
     if _RUN_EVALS.value:
-      succ = metrics.get("eval/episode_reward/success", 0.0); print(f"{num_steps}: reward={metrics['eval/episode_reward']:.3f} | successes={succ:.2f}")
+      successes = metrics.get("eval/episode_reward/success", 0.0)
+      message = (
+          f"{num_steps}: reward={metrics['eval/episode_reward']:.3f}"
+          f" | successes={successes:.2f}"
+      )
+      if "eval/episode_dropped" in metrics:
+        message += f" | drops={metrics['eval/episode_dropped']:.2f}"
+      print(message)
     if _LOG_TRAINING_METRICS.value:
       if "episode/sum_reward" in metrics:
         print(
@@ -439,7 +459,7 @@ def main(argv):
       rscope_env = registry.load(
           _ENV_NAME.value, config=env_cfg, config_overrides=env_cfg_overrides
       )
-      rscope_env = wrapper.wrap_for_brax_training(
+      rscope_env = wrap_env_fn(
           rscope_env,
           episode_length=ppo_params.episode_length,
           action_repeat=ppo_params.action_repeat,
@@ -475,6 +495,9 @@ def main(argv):
     print(f"Time to JIT compile: {times[1] - times[0]}")
     print(f"Time to train: {times[-1] - times[1]}")
 
+  if _NUM_VIDEOS.value == 0:
+    return
+
   print("Starting inference...")
 
   # Create inference function.
@@ -491,7 +514,7 @@ def main(argv):
   )
 
   # Run evaluation rollouts matching how training handles batched environments.
-  wrapped_infer_env = wrapper.wrap_for_brax_training(
+  wrapped_infer_env = wrap_env_fn(
       infer_env,
       episode_length=ppo_params.episode_length,
       action_repeat=ppo_params.get("action_repeat", 1),

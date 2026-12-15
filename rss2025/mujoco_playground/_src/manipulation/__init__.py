@@ -1,3 +1,4 @@
+from mujoco_playground._src.manipulation.amazing_hand import grip3f
 # Copyright 2026 Google LLC
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -30,6 +31,11 @@ from mujoco_playground._src.manipulation.leap_hand import reorient as leap_cube_
 from mujoco_playground._src.manipulation.leap_hand import rotate_z as leap_rotate_z
 from mujoco_playground._src.manipulation.aero_hand import rotate_z as aero_hand_rotate_z
 from mujoco_playground._src.manipulation.amazing_hand import reorient as amazing_hand_cube_reorient
+from mujoco_playground._src.manipulation.amazing_hand import turn_u as amazing_hand_turn_u
+from mujoco_playground._src.manipulation.amazing_hand import flip_cardinal as amazing_hand_flip_cardinal
+from mujoco_playground._src.manipulation.amazing_hand import turn_r as amazing_hand_turn_r
+from mujoco_playground._src.manipulation.amazing_hand import rotate as amazing_hand_rotate
+from mujoco_playground._src.manipulation.amazing_hand import roll90 as amazing_hand_roll90
 
 _envs = {
     "AlohaHandOver": aloha_handover.HandOver,
@@ -43,6 +49,24 @@ _envs = {
     "LeapCubeRotateZAxis": leap_rotate_z.CubeRotateZAxis,
     "AeroCubeRotateZAxis": aero_hand_rotate_z.CubeRotateZAxis,
     "AmazingHandCubeReorient": amazing_hand_cube_reorient.CubeReorient,
+    "AmazingHandCubeRoll90Real": amazing_hand_cube_reorient.CubeRoll90Real,
+    "AmazingHandCubeTurnU": amazing_hand_turn_u.CubeTurnU,
+    "AmazingHandCubeTurnUReal": amazing_hand_turn_u.CubeTurnUReal,
+    "AmazingHandCubeFlipYaw": amazing_hand_flip_cardinal.CubeFlipYaw,
+    "AmazingHandCubeFlipYawReal": amazing_hand_flip_cardinal.CubeFlipYawReal,
+    "AmazingHandCubeFlipRollReal": amazing_hand_flip_cardinal.CubeFlipRollReal,
+    "AmazingHandCubeFlipPitchReal": amazing_hand_flip_cardinal.CubeFlipPitchReal,
+    "AmazingHandCubeFlipPitch": amazing_hand_flip_cardinal.CubeFlipPitch,
+    "AmazingHandCubeFlipRoll": amazing_hand_flip_cardinal.CubeFlipRoll,
+    "AmazingHandCubeFlipRollPos": amazing_hand_flip_cardinal.CubeFlipRollPos,
+    "AmazingHandCubeTurnR": amazing_hand_turn_r.CubeTurnR,
+    "AmazingHandCubeHoldU": amazing_hand_rotate.CubeHoldU,
+    "AmazingHandCubeRotateU": amazing_hand_rotate.CubeRotateU,
+    "AmazingHandCubeHoldR": amazing_hand_rotate.CubeHoldR,
+    "AmazingHandCubeRotateR": amazing_hand_rotate.CubeRotateR,
+    "AmazingHandCubeRotateL": amazing_hand_rotate.CubeRotateL,
+    "AmazingHandCubeGrip3F": grip3f.CubeGrip3F,
+    "AmazingHandCubeRoll90": amazing_hand_roll90.CubeRoll90,
 }
 
 _cfgs = {
@@ -57,6 +81,24 @@ _cfgs = {
     "LeapCubeRotateZAxis": leap_rotate_z.default_config,
     "AeroCubeRotateZAxis": aero_hand_rotate_z.default_config,
     "AmazingHandCubeReorient": amazing_hand_cube_reorient.default_config,
+    "AmazingHandCubeRoll90Real": amazing_hand_cube_reorient.roll90_real_config,
+    "AmazingHandCubeTurnU": amazing_hand_turn_u.default_config,
+    "AmazingHandCubeTurnUReal": amazing_hand_turn_u.default_config,
+    "AmazingHandCubeFlipYaw": amazing_hand_flip_cardinal.default_config,
+    "AmazingHandCubeFlipYawReal": amazing_hand_flip_cardinal.real_config,
+    "AmazingHandCubeFlipRollReal": amazing_hand_flip_cardinal.real_roll_config,
+    "AmazingHandCubeFlipPitchReal": amazing_hand_flip_cardinal.real_roll_config,
+    "AmazingHandCubeFlipPitch": amazing_hand_flip_cardinal.default_config,
+    "AmazingHandCubeFlipRoll": amazing_hand_flip_cardinal.default_config,
+    "AmazingHandCubeFlipRollPos": amazing_hand_flip_cardinal.default_config,
+    "AmazingHandCubeTurnR": amazing_hand_turn_r.default_config,
+    "AmazingHandCubeHoldU": amazing_hand_rotate.hold_u_config,
+    "AmazingHandCubeRotateU": amazing_hand_rotate.default_config,
+    "AmazingHandCubeHoldR": amazing_hand_rotate.hold_r_config,
+    "AmazingHandCubeRotateR": amazing_hand_rotate.default_config,
+    "AmazingHandCubeRotateL": amazing_hand_rotate.default_config,
+    "AmazingHandCubeGrip3F": grip3f.default_config,
+    "AmazingHandCubeRoll90": amazing_hand_roll90.default_config,
 }
 
 _randomizer = {
@@ -64,6 +106,24 @@ _randomizer = {
     "LeapCubeReorient": leap_cube_reorient.domain_randomize,
     "AeroCubeRotateZAxis": aero_hand_rotate_z.domain_randomize,
     "AmazingHandCubeReorient": amazing_hand_cube_reorient.domain_randomize,
+    "AmazingHandCubeRoll90Real": amazing_hand_cube_reorient.domain_randomize,
+    "AmazingHandCubeTurnU": amazing_hand_turn_u.domain_randomize,
+    "AmazingHandCubeTurnUReal": amazing_hand_turn_u.domain_randomize_real,
+    "AmazingHandCubeFlipYaw": amazing_hand_flip_cardinal.domain_randomize,
+    "AmazingHandCubeFlipYawReal": amazing_hand_flip_cardinal.domain_randomize_real,
+    "AmazingHandCubeFlipRollReal": amazing_hand_flip_cardinal.domain_randomize_real,
+    "AmazingHandCubeFlipPitchReal": amazing_hand_flip_cardinal.domain_randomize_real,
+    "AmazingHandCubeFlipPitch": amazing_hand_flip_cardinal.domain_randomize,
+    "AmazingHandCubeFlipRoll": amazing_hand_flip_cardinal.domain_randomize,
+    "AmazingHandCubeFlipRollPos": amazing_hand_flip_cardinal.domain_randomize,
+    "AmazingHandCubeTurnR": amazing_hand_turn_r.domain_randomize,
+    "AmazingHandCubeHoldU": amazing_hand_rotate.domain_randomize,
+    "AmazingHandCubeRotateU": amazing_hand_rotate.domain_randomize,
+    "AmazingHandCubeHoldR": amazing_hand_rotate.domain_randomize,
+    "AmazingHandCubeRotateR": amazing_hand_rotate.domain_randomize,
+    "AmazingHandCubeRotateL": amazing_hand_rotate.domain_randomize,
+    "AmazingHandCubeGrip3F": grip3f.domain_randomize,
+    "AmazingHandCubeRoll90": amazing_hand_roll90.domain_randomize,
 }
 
 

@@ -35,9 +35,7 @@ class AmazingHandEnv(mjx_env.MjxEnv):
   ) -> None:
     super().__init__(config, config_overrides)
     self._model_assets = get_assets()
-    self._mj_model = mujoco.MjModel.from_xml_string(
-        epath.Path(xml_path).read_text(), assets=self._model_assets
-    )
+    self._mj_model = self._load_mj_model(xml_path)
     self._mj_model.opt.timestep = self._config.sim_dt
     self._mj_model.opt.ccd_iterations = 10
 
@@ -48,6 +46,11 @@ class AmazingHandEnv(mjx_env.MjxEnv):
         self._mj_model, impl=self._config.impl
     )
     self._xml_path = xml_path
+
+  def _load_mj_model(self, xml_path: str) -> mujoco.MjModel:
+    return mujoco.MjModel.from_xml_string(
+        epath.Path(xml_path).read_text(), assets=self._model_assets
+    )
 
   def get_palm_position(self, data: mjx.Data) -> jax.Array:
     return mjx_env.get_sensor_data(self.mj_model, data, "palm_position")

@@ -5,6 +5,7 @@ from typing import Any, Dict, Optional, Union
 import jax
 import jax.numpy as jp
 from ml_collections import config_dict
+import mujoco
 from mujoco import mjx
 from mujoco.mjx._src import math
 import numpy as np
@@ -25,6 +26,7 @@ def default_config() -> config_dict.ConfigDict:
       episode_length=1000,
       success_threshold=0.15,
       history_len=3,
+      roll90=config_dict.create(enabled=False),
       obs_noise=config_dict.create(
           level=1.0,
           scales=config_dict.create(
@@ -66,15 +68,30 @@ class CubeReorient(amazing_hand_base.AmazingHandEnv):
 
   def __init__(
       self,
-      config: config_dict.ConfigDict = default_config(),
+      config: Optional[config_dict.ConfigDict] = None,
       config_overrides: Optional[Dict[str, Union[str, int, list[Any]]]] = None,
   ):
     super().__init__(
-        xml_path=consts.CUBE_XML.as_posix(),
-        config=config,
+        xml_path=xml_path or consts.CUBE_XML.as_posix(),
+        config=default_config() if config is None else config,
         config_overrides=config_overrides,
     )
     self._post_init()
+
+  @property
+  def _roll90_enabled(self) -> bool:
+    return self._config.get("roll90", {}).get("enabled", False)
+
+  def _load_mj_model(self, xml_path: str) -> mujoco.MjModel:
+    if not self._roll90_enabled:
+      return super()._load_mj_model(xml_path)
+    # Restore the contact geometry used to train the reorientation checkpoint.
+    spec = mujoco.MjSpec.from_file(xml_path)
+    for name in ("f1_mid_col", "f2_mid_col", "f3_mid_col", "f4_mid_col"):
+      geom = spec.geom(name)
+      if geom is not None:
+        spec.delete(geom)
+    return spec.compile()
 
   def _post_init(self) -> None:
     home_key = self._mj_model.keyframe("home")
@@ -91,10 +108,19 @@ class CubeReorient(amazing_hand_base.AmazingHandEnv):
     self._cube_mass = self._mj_model.body_subtreemass[self._cube_body_id]
     self._default_pose = self._init_q[self._hand_qids]
     self._init_cube_pos = self._init_q[self._cube_qids[:3]]
+    if self._roll90_enabled:
+      home_data = mujoco.MjData(self.mj_model)
+      mujoco.mj_resetDataKeyframe(self.mj_model, home_data, home_key.id)
+      mujoco.mj_forward(self.mj_model, home_data)
+      self._home_sensors = jp.array(home_data.sensordata)
+      self._reset_pose_sensors = {}
+      for name in ("cube_position", "cube_orientation", "cube_goal_orientation"):
+        sensor = self.mj_model.sensor(name)
+        start = int(sensor.adr[0])
+        self._reset_pose_sensors[name] = slice(start, start + int(sensor.dim[0]))
 
   def reset(self, rng: jax.Array) -> mjx_env.State:
     rng, goal_rng = jax.random.split(rng)
-    goal_quat = amazing_hand_base.uniform_quat(goal_rng)
 
     # Start from the constraint-consistent closed-chain home keyframe and jitter motor targets.
     rng, ctrl_rng = jax.random.split(rng)
@@ -106,10 +132,22 @@ class CubeReorient(amazing_hand_base.AmazingHandEnv):
 
     # Randomize initial cube pose gently inside the finger cradle.
     rng, p_rng, quat_rng = jax.random.split(rng, 3)
-    start_pos = self._init_cube_pos + jax.random.uniform(
-        p_rng, (3,), minval=-0.008, maxval=0.008
-    )
-    start_quat = amazing_hand_base.uniform_quat(quat_rng)
+    if self._roll90_enabled:
+      goal_quat = math.axis_angle_to_quat(jp.array([1.0, 0.0, 0.0]), jp.pi / 2.0)
+      axis_rng, angle_rng = jax.random.split(quat_rng)
+      axis = math.normalize(jax.random.normal(axis_rng, (3,)))
+      angle = jax.random.uniform(angle_rng, (), minval=-0.1, maxval=0.1)
+      start_quat = math.axis_angle_to_quat(axis, angle)
+      start_pos = jp.array([0.098, 0.002, 0.048]) + jax.random.uniform(
+          p_rng, (3,), minval=jp.array([-0.005, -0.005, -0.003]),
+          maxval=jp.array([0.005, 0.005, 0.005]),
+      )
+    else:
+      goal_quat = amazing_hand_base.uniform_quat(goal_rng)
+      start_quat = amazing_hand_base.uniform_quat(quat_rng)
+      start_pos = self._init_cube_pos + jax.random.uniform(
+          p_rng, (3,), minval=-0.008, maxval=0.008
+      )
     q_cube = jp.concatenate([start_pos, start_quat])
 
     qpos = self._init_q.at[self._cube_qids].set(q_cube)
@@ -126,6 +164,13 @@ class CubeReorient(amazing_hand_base.AmazingHandEnv):
         naconmax=self._config.naconmax,
         njmax=self._config.njmax,
     )
+    if self._roll90_enabled:
+      # Populate the first policy observation without running physics at reset.
+      indices = self._reset_pose_sensors
+      sensors = self._home_sensors.at[indices["cube_position"]].set(start_pos)
+      sensors = sensors.at[indices["cube_orientation"]].set(start_quat)
+      sensors = sensors.at[indices["cube_goal_orientation"]].set(goal_quat)
+      data = data.replace(sensordata=sensors)
 
     rng, pert1, pert2, pert3 = jax.random.split(rng, 4)
     pert_wait_steps = jax.random.randint(
@@ -177,6 +222,9 @@ class CubeReorient(amazing_hand_base.AmazingHandEnv):
     metrics["reward/success"] = jp.zeros((), dtype=float)
     metrics["steps_since_last_success"] = 0
     metrics["success_count"] = 0
+    if self._roll90_enabled:
+      info["settle_steps"] = jp.zeros((), dtype=jp.int32)
+      metrics["dropped"] = jp.zeros(())
 
     obs = self._get_obs(data, info)
     reward_val, done = jp.zeros(2)
@@ -201,7 +249,17 @@ class CubeReorient(amazing_hand_base.AmazingHandEnv):
     state.info["motor_targets"] = motor_targets
 
     ori_error = self._cube_orientation_error(data)
-    success = ori_error < self._config.success_threshold
+    done = self._get_termination(data, state.info)
+    if self._roll90_enabled:
+      speed = jp.linalg.norm(self.get_cube_angvel(data))
+      settled = (ori_error <= 0.35) & (speed <= 2.2) & ~done
+      state.info["settle_steps"] = jp.where(
+          settled, state.info["settle_steps"] + 1, 0
+      )
+      success = state.info["settle_steps"] == 2
+      state.metrics["dropped"] = done.astype(float)
+    else:
+      success = ori_error < self._config.success_threshold
     state.info["steps_since_last_success"] = jp.where(
         success, 0, state.info["steps_since_last_success"] + 1
     )
@@ -213,7 +271,6 @@ class CubeReorient(amazing_hand_base.AmazingHandEnv):
     ]
     state.metrics["success_count"] = state.info["success_count"]
 
-    done = self._get_termination(data, state.info)
     obs = self._get_obs(data, state.info)
 
     rewards = self._get_reward(data, action, state.info, state.metrics, done, prev_ori_error)
@@ -222,19 +279,22 @@ class CubeReorient(amazing_hand_base.AmazingHandEnv):
     }
     reward_val = sum(rewards.values()) * self.dt
 
-    # Sample a new goal orientation after success.
-    state.info["rng"], goal_rng = jax.random.split(state.info["rng"])
-    state.info["goal_quat_dquat"] = jp.where(
-        success,
-        3 + jax.random.uniform(goal_rng, (3,), minval=-2, maxval=2),
-        state.info["goal_quat_dquat"] * 0.8,
-    )
-    goal_quat = math.quat_integrate(
-        state.data.mocap_quat[0],
-        state.info["goal_quat_dquat"],
-        2 * jp.array(self.dt),
-    )
-    data = data.replace(mocap_quat=jp.array([goal_quat]))
+    if self._roll90_enabled:
+      done = done | success
+    else:
+      # Sample a new goal orientation after success.
+      state.info["rng"], goal_rng = jax.random.split(state.info["rng"])
+      state.info["goal_quat_dquat"] = jp.where(
+          success,
+          3 + jax.random.uniform(goal_rng, (3,), minval=-2, maxval=2),
+          state.info["goal_quat_dquat"] * 0.8,
+      )
+      goal_quat = math.quat_integrate(
+          state.data.mocap_quat[0],
+          state.info["goal_quat_dquat"],
+          2 * jp.array(self.dt),
+      )
+      data = data.replace(mocap_quat=jp.array([goal_quat]))
     state.metrics["reward/success"] = success.astype(float)
     reward_val += success * self._config.reward_config.success_reward
 
@@ -462,6 +522,8 @@ class CubeReorient(amazing_hand_base.AmazingHandEnv):
 
 def domain_randomize(model: mjx.Model, rng: jax.Array):
   mj_model = CubeReorient().mj_model
+  if model.ngeom != mj_model.ngeom:
+    mj_model = CubeReorient(config_overrides={"roll90.enabled": True}).mj_model
   cube_body_id = mj_model.body("cube").id
   hand_qids = mjx_env.get_qpos_ids(mj_model, consts.JOINT_NAMES)
   hand_dqids = mjx_env.get_qvel_ids(mj_model, consts.JOINT_NAMES)
@@ -579,3 +641,155 @@ def domain_randomize(model: mjx.Model, rng: jax.Array):
   })
 
   return model, in_axes
+
+
+def roll90_real_config() -> config_dict.ConfigDict:
+  cfg = default_config()
+  cfg.episode_length = 200          # 10s per single +90 deg +X roll
+  cfg.detent_min = 0.005
+  cfg.detent_max = 0.007
+  cfg.settle_twist_rad = 0.21       # ~12 deg clean-hinge gate for +100 success
+  cfg.wrist_x_min = 0.068
+  cfg.reward_config.scales.slice_twist = -12.0   # quadratic: strong at 90 deg, tiny at <10 deg
+  cfg.reward_config.scales.wrist_guard = -15.0
+  return cfg
+
+
+class CubeRoll90Real(CubeReorient):
+  """Warm-startable +90 deg +X roll on unlocked magnetic GAN i4 Leap (matches 67/122 reorient obs)."""
+
+  @property
+  def _roll90_enabled(self) -> bool:
+    return True
+
+  def __init__(
+      self,
+      config: config_dict.ConfigDict = roll90_real_config(),
+      config_overrides: Optional[Dict[str, Union[str, int, float, list[Any]]]] = None,
+  ):
+    xml_path = (consts.ROOT_PATH / "xmls" / "scene_mjx_rubiks_U.xml").as_posix()
+    amazing_hand_base.AmazingHandEnv.__init__(
+        self, xml_path=xml_path, config=config, config_overrides=config_overrides
+    )
+    self._post_init()
+
+    # Ensure _reset_pose_sensors / _home_sensors exist for roll90 reset path
+    if not hasattr(self, "_reset_pose_sensors") or not hasattr(self, "_home_sensors"):
+      import mujoco
+      d_tmp = mujoco.MjData(self._mj_model)
+      mujoco.mj_resetDataKeyframe(self._mj_model, d_tmp, 0)
+      mujoco.mj_forward(self._mj_model, d_tmp)
+      self._home_sensors = jp.array(d_tmp.sensordata)
+      self._reset_pose_sensors = {}
+      for sname in ("cube_position", "cube_orientation", "cube_goal_orientation"):
+        sid = self._mj_model.sensor(sname).id
+        adr = int(self._mj_model.sensor_adr[sid])
+        dim = int(self._mj_model.sensor_dim[sid])
+        self._reset_pose_sensors[sname] = slice(adr, adr + dim)
+
+    # Match realistic unlocked-hinge physics: unified 0.35 friction + 0.001 frictionloss
+    import mujoco
+    for gname in ("cube", "cube_layer_geom"):
+      gid = mujoco.mj_name2id(self._mj_model, mujoco.mjtObj.mjOBJ_GEOM, gname)
+      if gid >= 0:
+        self._mj_model.geom_friction[gid, :2] = (0.35, 0.05)
+    hinge_jid = self._mj_model.joint("layer_hinge").id
+    self._layer_qpos_adr = int(self._mj_model.jnt_qposadr[hinge_jid])
+    self._layer_dof_adr = int(self._mj_model.jnt_dofadr[hinge_jid])
+    self._mj_model.dof_frictionloss[self._layer_dof_adr] = 0.001
+    self._mj_model.opt.iterations = 20
+    self._mj_model.opt.ls_iterations = 20
+    try:
+      import mujoco_warp as mjw
+      self._mj_model.opt.warn_overflow &= ~(
+          int(mjw.OverflowType.ITERATIONS) | int(mjw.OverflowType.LS_ITERATIONS)
+      )
+    except Exception:
+      pass
+    self._mjx_model = mjx.put_model(self._mj_model, impl=self._config.impl)
+
+  def reset(self, rng: jax.Array) -> mjx_env.State:
+    rng, rng_det = jax.random.split(rng)
+    state = super().reset(rng)
+    detent_k = jax.random.uniform(
+        rng_det, (), minval=float(self._config.detent_min), maxval=float(self._config.detent_max)
+    )
+    info = {**state.info, "detent_k": detent_k}
+    metrics = {**state.metrics, "layer_twist_deg": jp.zeros(())}
+    return state.replace(info=info, metrics=metrics)
+
+  def step(self, state: mjx_env.State, action: jax.Array) -> mjx_env.State:
+    if self._config.pert_config.enable:
+      state = self._maybe_apply_perturbation(state, state.info["rng"])
+
+    delta = action * self._config.action_scale
+    motor_targets = state.data.ctrl + delta
+    motor_targets = jp.clip(motor_targets, self._lowers, self._uppers)
+    motor_targets = (
+        self._config.ema_alpha * motor_targets
+        + (1 - self._config.ema_alpha) * state.info["motor_targets"]
+    )
+
+    prev_ori_error = self._cube_orientation_error(state.data)
+    detent_k = state.info["detent_k"]
+
+    def substep(d, _):
+      th = d.qpos[self._layer_qpos_adr]
+      tau = -detent_k * (0.75 * jp.sin(4.0 * th) + 0.25 * jp.sin(8.0 * th))
+      d = d.replace(qfrc_applied=d.qfrc_applied.at[self._layer_dof_adr].set(tau))
+      d = mjx_env.step(self.mjx_model, d, motor_targets, 1)
+      return d, None
+
+    data, _ = jax.lax.scan(substep, state.data, None, length=self.n_substeps)
+    state.info["motor_targets"] = motor_targets
+
+    ori_error = self._cube_orientation_error(data)
+    twist = jp.abs(data.qpos[self._layer_qpos_adr])
+    done = self._get_termination(data, state.info)
+
+    speed = jp.linalg.norm(self.get_cube_angvel(data))
+    settled = (
+        (ori_error <= 0.35)
+        & (speed <= 2.2)
+        & (twist <= float(self._config.settle_twist_rad))
+        & ~done
+    )
+    state.info["settle_steps"] = jp.where(
+        settled, state.info["settle_steps"] + 1, 0
+    )
+    success = state.info["settle_steps"] == 2
+    state.metrics["dropped"] = done.astype(float)
+    state.metrics["layer_twist_deg"] = twist * (180.0 / 3.14159265)
+
+    state.info["steps_since_last_success"] = jp.where(
+        success, 0, state.info["steps_since_last_success"] + 1
+    )
+    state.info["success_count"] = jp.where(
+        success, state.info["success_count"] + 1, state.info["success_count"]
+    )
+    state.metrics["steps_since_last_success"] = state.info["steps_since_last_success"]
+    state.metrics["success_count"] = state.info["success_count"]
+
+    obs = self._get_obs(data, state.info)
+
+    rewards = self._get_reward(data, action, state.info, state.metrics, done, prev_ori_error)
+    cube_pos = self.get_cube_position(data)
+    rewards["slice_twist"] = jp.square(twist)
+    rewards["wrist_guard"] = jp.maximum(float(self._config.wrist_x_min) - cube_pos[0], 0.0)
+    rewards = {
+        k: v * self._config.reward_config.scales[k] for k, v in rewards.items()
+    }
+    reward_val = sum(rewards.values()) * self.dt
+    done = done | success
+
+    state.metrics["reward/success"] = success.astype(float)
+    reward_val += success * self._config.reward_config.success_reward
+
+    state.info["step"] += 1
+    state.info["last_last_act"] = state.info["last_act"]
+    state.info["last_act"] = action
+    for k, v in rewards.items():
+      state.metrics[f"reward/{k}"] = v
+
+    done = done.astype(reward_val.dtype)
+    return state.replace(data=data, obs=obs, reward=reward_val, done=done)
