@@ -1,0 +1,72 @@
+{
+    "action_repeat": 1,
+    "action_scale": 0.45,
+    "capture_single_yaw": false,
+    "completion_min_x": 0.08,
+    "ctrl_dt": 0.05,
+    "dead_wrist_x": 0.056,
+    "detent_max": 0.009,
+    "detent_min": 0.003,
+    "ema_alpha": 0.85,
+    "episode_length": 400,
+    "forward_x_max": 0.082,
+    "hand_bank": "yaw_hand_bank.npz",
+    "history_len": 3,
+    "impl": "warp",
+    "max_action_delay": 2,
+    "max_twist_rad": 0.785398163,
+    "naconmax": 61440,
+    "njmax": 260,
+    "obs_noise": {
+        "level": 1.0,
+        "scales": {
+            "cube_ori": 0.03,
+            "joint_pos": 0.02
+        }
+    },
+    "phase4": true,
+    "rear_pos_max": [
+        0.078,
+        0.015,
+        0.05
+    ],
+    "rear_pos_min": [
+        0.066,
+        -0.015,
+        0.0295
+    ],
+    "rear_reset_frac": 0.5,
+    "reset_curl_range": 0.2,
+    "reset_pos_max": [
+        0.096,
+        0.012,
+        0.05
+    ],
+    "reset_pos_min": [
+        0.078,
+        -0.012,
+        0.0295
+    ],
+    "reward_config": {
+        "scales": {
+            "action_rate": -0.02,
+            "completion": 100.0,
+            "forward": 12.0,
+            "hwm_progress": 60.0,
+            "ori_cost": 0.0,
+            "settle_hold": 4.0,
+            "slice_twist": -15.0,
+            "termination": -30.0,
+            "thumb_cue": 0.0,
+            "torques": -0.01,
+            "wrist_guard": -35.0,
+            "wrist_progress": 0.0
+        }
+    },
+    "settle_steps_req": 2,
+    "settle_twist_rad": 0.2094,
+    "settle_vel_rad": 2.2,
+    "sim_dt": 0.005,
+    "snap_tol_rad": 0.28,
+    "wrist_x_min": 0.084
+}

@@ -1,0 +1,86 @@
+{
+    "action_repeat": 1,
+    "action_scale": 0.5,
+    "ctrl_dt": 0.05,
+    "detent_max": 0.009,
+    "detent_min": 0.003,
+    "ema_alpha": 1.0,
+    "episode_length": 200,
+    "history_len": 3,
+    "impl": "warp",
+    "max_action_delay": 2,
+    "max_layer_twist_deg": 28.0,
+    "naconmax": 61440,
+    "njmax": 180,
+    "obs_noise": {
+        "level": 1.0,
+        "random_ori_injection_prob": 0.0,
+        "scales": {
+            "cube_ori": 0.04,
+            "cube_pos": 0.02,
+            "joint_pos": 0.035
+        }
+    },
+    "pert_config": {
+        "angular_velocity_pert": [
+            0.0,
+            0.5
+        ],
+        "enable": false,
+        "linear_velocity_pert": [
+            0.0,
+            3.0
+        ],
+        "pert_duration_steps": [
+            1,
+            100
+        ],
+        "pert_wait_steps": [
+            60,
+            150
+        ]
+    },
+    "phase4": true,
+    "reset_ctrl_noise": 0.03,
+    "reset_x_range": [
+        0.078,
+        0.098
+    ],
+    "reset_y_range": [
+        -0.012,
+        0.014
+    ],
+    "reset_z_range": [
+        0.045,
+        0.053
+    ],
+    "reward_config": {
+        "scales": {
+            "action_rate": -0.001,
+            "energy": -0.001,
+            "hand_pose": -0.02,
+            "joint_vel": 0.0,
+            "ori_progress": 2.0,
+            "orientation": 5.0,
+            "position": 0.5,
+            "slice_twist": -22.0,
+            "stagnation": -1.5,
+            "termination": -100.0,
+            "wrist_guard": -40.0,
+            "y_guard": -25.0
+        },
+        "success_reward": 100.0
+    },
+    "roll90": {
+        "enabled": true
+    },
+    "settle_ori_rad": 0.22,
+    "settle_twist_rad": 0.08,
+    "settle_y_max": 0.0045,
+    "settle_y_min": -0.0005,
+    "settle_z_max": 0.0335,
+    "sim_dt": 0.005,
+    "spawn_table": "roll90_reset_bank.npz",
+    "success_threshold": 0.15,
+    "wrist_x_min": 0.084
+}

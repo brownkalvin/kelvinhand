@@ -1,0 +1,11 @@
+[
+  {
+    "checkpoint": "/home/kelga/robotics/logs/AmazingHandCubeRoll90ZeroCam-20261215-160143-roll90ZeroCam_turnseat_dr_10m/checkpoints/000007864320",
+    "episodes": 128,
+    "success": 10,
+    "drops": 4,
+    "peak_twist_deg": 44.358768463134766,
+    "success_peak_twist_deg": 25.447708129882812,
+    "passed": false
+  }
+]

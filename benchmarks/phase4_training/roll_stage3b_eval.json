@@ -1,0 +1,38 @@
+[
+  {
+    "checkpoint": "logs/AmazingHandCubeRoll90ZeroCam-20261215-210019-roll_stage3b_15m/checkpoints/000003932160",
+    "episodes": 128,
+    "success": 115,
+    "drops": 1,
+    "peak_twist_deg": 33.911128997802734,
+    "success_peak_twist_deg": 27.66722297668457,
+    "passed": false
+  },
+  {
+    "checkpoint": "logs/AmazingHandCubeRoll90ZeroCam-20261215-210019-roll_stage3b_15m/checkpoints/000007864320",
+    "episodes": 128,
+    "success": 119,
+    "drops": 0,
+    "peak_twist_deg": 34.33112335205078,
+    "success_peak_twist_deg": 27.23072052001953,
+    "passed": false
+  },
+  {
+    "checkpoint": "logs/AmazingHandCubeRoll90ZeroCam-20261215-210019-roll_stage3b_15m/checkpoints/000011796480",
+    "episodes": 128,
+    "success": 122,
+    "drops": 0,
+    "peak_twist_deg": 35.9710807800293,
+    "success_peak_twist_deg": 27.88953971862793,
+    "passed": false
+  },
+  {
+    "checkpoint": "logs/AmazingHandCubeRoll90ZeroCam-20261215-210019-roll_stage3b_15m/checkpoints/000015728640",
+    "episodes": 128,
+    "success": 124,
+    "drops": 0,
+    "peak_twist_deg": 40.21452331542969,
+    "success_peak_twist_deg": 27.209678649902344,
+    "passed": false
+  }
+]
