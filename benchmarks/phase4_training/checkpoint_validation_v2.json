@@ -1,0 +1,530 @@
+[
+  {
+    "mode": "nominal_d1",
+    "yaw": "yaw_11.8m",
+    "yaw_ckpt": "/home/kelga/robotics/logs/AmazingHandCubeFlipYawReal-20261215-212546-yaw_stage2b_15m/checkpoints/000011796480",
+    "roll": "roll_11.8m",
+    "roll_ckpt": "/home/kelga/robotics/logs/AmazingHandCubeRoll90ZeroCam-20261215-210019-roll_stage3b_15m/checkpoints/000011796480",
+    "solves": 1,
+    "total": 13,
+    "moves_ok": 69,
+    "moves_tot": 225,
+    "drops": 0,
+    "details": [
+      {
+        "case": "R",
+        "passed": true
+      },
+      {
+        "case": "U' R F'",
+        "passed": false
+      },
+      {
+        "case": "seed42_12m",
+        "passed": false
+      },
+      {
+        "case": "seed1001_20m",
+        "passed": false
+      },
+      {
+        "case": "seed1002_20m",
+        "passed": false
+      },
+      {
+        "case": "seed1003_20m",
+        "passed": false
+      },
+      {
+        "case": "seed1004_20m",
+        "passed": false
+      },
+      {
+        "case": "seed1005_20m",
+        "passed": false
+      },
+      {
+        "case": "seed1006_20m",
+        "passed": false
+      },
+      {
+        "case": "seed1007_20m",
+        "passed": false
+      },
+      {
+        "case": "seed1008_20m",
+        "passed": false
+      },
+      {
+        "case": "seed1009_20m",
+        "passed": false
+      },
+      {
+        "case": "seed1010_20m",
+        "passed": false
+      }
+    ]
+  },
+  {
+    "mode": "nominal_d1",
+    "yaw": "yaw_11.8m",
+    "yaw_ckpt": "/home/kelga/robotics/logs/AmazingHandCubeFlipYawReal-20261215-212546-yaw_stage2b_15m/checkpoints/000011796480",
+    "roll": "roll_15.7m",
+    "roll_ckpt": "/home/kelga/robotics/logs/AmazingHandCubeRoll90ZeroCam-20261215-210019-roll_stage3b_15m/checkpoints/000015728640",
+    "solves": 2,
+    "total": 13,
+    "moves_ok": 58,
+    "moves_tot": 225,
+    "drops": 2,
+    "details": [
+      {
+        "case": "R",
+        "passed": true
+      },
+      {
+        "case": "U' R F'",
+        "passed": false
+      },
+      {
+        "case": "seed42_12m",
+        "passed": true
+      },
+      {
+        "case": "seed1001_20m",
+        "passed": false
+      },
+      {
+        "case": "seed1002_20m",
+        "passed": false
+      },
+      {
+        "case": "seed1003_20m",
+        "passed": false
+      },
+      {
+        "case": "seed1004_20m",
+        "passed": false
+      },
+      {
+        "case": "seed1005_20m",
+        "passed": false
+      },
+      {
+        "case": "seed1006_20m",
+        "passed": false
+      },
+      {
+        "case": "seed1007_20m",
+        "passed": false
+      },
+      {
+        "case": "seed1008_20m",
+        "passed": false
+      },
+      {
+        "case": "seed1009_20m",
+        "passed": false
+      },
+      {
+        "case": "seed1010_20m",
+        "passed": false
+      }
+    ]
+  },
+  {
+    "mode": "nominal_d1",
+    "yaw": "yaw_15.7m",
+    "yaw_ckpt": "/home/kelga/robotics/logs/AmazingHandCubeFlipYawReal-20261215-212546-yaw_stage2b_15m/checkpoints/000015728640",
+    "roll": "roll_11.8m",
+    "roll_ckpt": "/home/kelga/robotics/logs/AmazingHandCubeRoll90ZeroCam-20261215-210019-roll_stage3b_15m/checkpoints/000011796480",
+    "solves": 11,
+    "total": 13,
+    "moves_ok": 207,
+    "moves_tot": 225,
+    "drops": 0,
+    "details": [
+      {
+        "case": "R",
+        "passed": true
+      },
+      {
+        "case": "U' R F'",
+        "passed": true
+      },
+      {
+        "case": "seed42_12m",
+        "passed": true
+      },
+      {
+        "case": "seed1001_20m",
+        "passed": false
+      },
+      {
+        "case": "seed1002_20m",
+        "passed": true
+      },
+      {
+        "case": "seed1003_20m",
+        "passed": true
+      },
+      {
+        "case": "seed1004_20m",
+        "passed": true
+      },
+      {
+        "case": "seed1005_20m",
+        "passed": true
+      },
+      {
+        "case": "seed1006_20m",
+        "passed": true
+      },
+      {
+        "case": "seed1007_20m",
+        "passed": true
+      },
+      {
+        "case": "seed1008_20m",
+        "passed": false
+      },
+      {
+        "case": "seed1009_20m",
+        "passed": true
+      },
+      {
+        "case": "seed1010_20m",
+        "passed": true
+      }
+    ]
+  },
+  {
+    "mode": "nominal_d1",
+    "yaw": "yaw_15.7m",
+    "yaw_ckpt": "/home/kelga/robotics/logs/AmazingHandCubeFlipYawReal-20261215-212546-yaw_stage2b_15m/checkpoints/000015728640",
+    "roll": "roll_15.7m",
+    "roll_ckpt": "/home/kelga/robotics/logs/AmazingHandCubeRoll90ZeroCam-20261215-210019-roll_stage3b_15m/checkpoints/000015728640",
+    "solves": 10,
+    "total": 13,
+    "moves_ok": 203,
+    "moves_tot": 225,
+    "drops": 0,
+    "details": [
+      {
+        "case": "R",
+        "passed": true
+      },
+      {
+        "case": "U' R F'",
+        "passed": true
+      },
+      {
+        "case": "seed42_12m",
+        "passed": true
+      },
+      {
+        "case": "seed1001_20m",
+        "passed": true
+      },
+      {
+        "case": "seed1002_20m",
+        "passed": true
+      },
+      {
+        "case": "seed1003_20m",
+        "passed": true
+      },
+      {
+        "case": "seed1004_20m",
+        "passed": true
+      },
+      {
+        "case": "seed1005_20m",
+        "passed": true
+      },
+      {
+        "case": "seed1006_20m",
+        "passed": false
+      },
+      {
+        "case": "seed1007_20m",
+        "passed": true
+      },
+      {
+        "case": "seed1008_20m",
+        "passed": false
+      },
+      {
+        "case": "seed1009_20m",
+        "passed": true
+      },
+      {
+        "case": "seed1010_20m",
+        "passed": false
+      }
+    ]
+  },
+  {
+    "mode": "stress_dr",
+    "yaw": "yaw_11.8m",
+    "yaw_ckpt": "/home/kelga/robotics/logs/AmazingHandCubeFlipYawReal-20261215-212546-yaw_stage2b_15m/checkpoints/000011796480",
+    "roll": "roll_11.8m",
+    "roll_ckpt": "/home/kelga/robotics/logs/AmazingHandCubeRoll90ZeroCam-20261215-210019-roll_stage3b_15m/checkpoints/000011796480",
+    "solves": 1,
+    "total": 13,
+    "moves_ok": 25,
+    "moves_tot": 225,
+    "drops": 0,
+    "details": [
+      {
+        "case": "R",
+        "passed": true
+      },
+      {
+        "case": "U' R F'",
+        "passed": false
+      },
+      {
+        "case": "seed42_12m",
+        "passed": false
+      },
+      {
+        "case": "seed1001_20m",
+        "passed": false
+      },
+      {
+        "case": "seed1002_20m",
+        "passed": false
+      },
+      {
+        "case": "seed1003_20m",
+        "passed": false
+      },
+      {
+        "case": "seed1004_20m",
+        "passed": false
+      },
+      {
+        "case": "seed1005_20m",
+        "passed": false
+      },
+      {
+        "case": "seed1006_20m",
+        "passed": false
+      },
+      {
+        "case": "seed1007_20m",
+        "passed": false
+      },
+      {
+        "case": "seed1008_20m",
+        "passed": false
+      },
+      {
+        "case": "seed1009_20m",
+        "passed": false
+      },
+      {
+        "case": "seed1010_20m",
+        "passed": false
+      }
+    ]
+  },
+  {
+    "mode": "stress_dr",
+    "yaw": "yaw_11.8m",
+    "yaw_ckpt": "/home/kelga/robotics/logs/AmazingHandCubeFlipYawReal-20261215-212546-yaw_stage2b_15m/checkpoints/000011796480",
+    "roll": "roll_15.7m",
+    "roll_ckpt": "/home/kelga/robotics/logs/AmazingHandCubeRoll90ZeroCam-20261215-210019-roll_stage3b_15m/checkpoints/000015728640",
+    "solves": 1,
+    "total": 13,
+    "moves_ok": 37,
+    "moves_tot": 225,
+    "drops": 0,
+    "details": [
+      {
+        "case": "R",
+        "passed": true
+      },
+      {
+        "case": "U' R F'",
+        "passed": false
+      },
+      {
+        "case": "seed42_12m",
+        "passed": false
+      },
+      {
+        "case": "seed1001_20m",
+        "passed": false
+      },
+      {
+        "case": "seed1002_20m",
+        "passed": false
+      },
+      {
+        "case": "seed1003_20m",
+        "passed": false
+      },
+      {
+        "case": "seed1004_20m",
+        "passed": false
+      },
+      {
+        "case": "seed1005_20m",
+        "passed": false
+      },
+      {
+        "case": "seed1006_20m",
+        "passed": false
+      },
+      {
+        "case": "seed1007_20m",
+        "passed": false
+      },
+      {
+        "case": "seed1008_20m",
+        "passed": false
+      },
+      {
+        "case": "seed1009_20m",
+        "passed": false
+      },
+      {
+        "case": "seed1010_20m",
+        "passed": false
+      }
+    ]
+  },
+  {
+    "mode": "stress_dr",
+    "yaw": "yaw_15.7m",
+    "yaw_ckpt": "/home/kelga/robotics/logs/AmazingHandCubeFlipYawReal-20261215-212546-yaw_stage2b_15m/checkpoints/000015728640",
+    "roll": "roll_11.8m",
+    "roll_ckpt": "/home/kelga/robotics/logs/AmazingHandCubeRoll90ZeroCam-20261215-210019-roll_stage3b_15m/checkpoints/000011796480",
+    "solves": 5,
+    "total": 13,
+    "moves_ok": 91,
+    "moves_tot": 225,
+    "drops": 0,
+    "details": [
+      {
+        "case": "R",
+        "passed": true
+      },
+      {
+        "case": "U' R F'",
+        "passed": true
+      },
+      {
+        "case": "seed42_12m",
+        "passed": true
+      },
+      {
+        "case": "seed1001_20m",
+        "passed": false
+      },
+      {
+        "case": "seed1002_20m",
+        "passed": false
+      },
+      {
+        "case": "seed1003_20m",
+        "passed": true
+      },
+      {
+        "case": "seed1004_20m",
+        "passed": false
+      },
+      {
+        "case": "seed1005_20m",
+        "passed": false
+      },
+      {
+        "case": "seed1006_20m",
+        "passed": true
+      },
+      {
+        "case": "seed1007_20m",
+        "passed": false
+      },
+      {
+        "case": "seed1008_20m",
+        "passed": false
+      },
+      {
+        "case": "seed1009_20m",
+        "passed": false
+      },
+      {
+        "case": "seed1010_20m",
+        "passed": false
+      }
+    ]
+  },
+  {
+    "mode": "stress_dr",
+    "yaw": "yaw_15.7m",
+    "yaw_ckpt": "/home/kelga/robotics/logs/AmazingHandCubeFlipYawReal-20261215-212546-yaw_stage2b_15m/checkpoints/000015728640",
+    "roll": "roll_15.7m",
+    "roll_ckpt": "/home/kelga/robotics/logs/AmazingHandCubeRoll90ZeroCam-20261215-210019-roll_stage3b_15m/checkpoints/000015728640",
+    "solves": 5,
+    "total": 13,
+    "moves_ok": 100,
+    "moves_tot": 225,
+    "drops": 0,
+    "details": [
+      {
+        "case": "R",
+        "passed": true
+      },
+      {
+        "case": "U' R F'",
+        "passed": true
+      },
+      {
+        "case": "seed42_12m",
+        "passed": true
+      },
+      {
+        "case": "seed1001_20m",
+        "passed": false
+      },
+      {
+        "case": "seed1002_20m",
+        "passed": true
+      },
+      {
+        "case": "seed1003_20m",
+        "passed": true
+      },
+      {
+        "case": "seed1004_20m",
+        "passed": false
+      },
+      {
+        "case": "seed1005_20m",
+        "passed": false
+      },
+      {
+        "case": "seed1006_20m",
+        "passed": false
+      },
+      {
+        "case": "seed1007_20m",
+        "passed": false
+      },
+      {
+        "case": "seed1008_20m",
+        "passed": false
+      },
+      {
+        "case": "seed1009_20m",
+        "passed": false
+      },
+      {
+        "case": "seed1010_20m",
+        "passed": false
+      }
+    ]
+  }
+]

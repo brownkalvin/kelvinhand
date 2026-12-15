@@ -97,6 +97,7 @@ DETENT_SETTLE_ANGLE = 0.045
 DETENT_SETTLE_SPEED = 0.35
 ROLL_SETTLE_MIN_X = 0.082  # Roll90Real's wrist_x_min minus its 2 mm settle allowance.
 YAW_ROLL_HANDOFF_MIN_X = 0.068  # Allow Yaw->Roll handoff; Roll walks cube forward to >= 84 mm.
+ROLL_OPEN_CTRL = np.array([-0.85, 0.85] * 4, dtype=np.float64)
 ROLL_SETTLE_MIN_Y = -0.0015
 ROLL_SETTLE_MAX_Y_OFFSET = 0.005
 ROLL_SETTLE_MAX_Z = 0.034
@@ -577,6 +578,7 @@ def main(argv=None, *, case=None):
   # Preserve the grip left by the previous skill for the realistic handoff.
   if args.turn_seat_xy_mm is None:
     args.turn_seat_xy_mm = 12.0 if args.demo_physics else 16.0
+  user_set_roll_relax_steps = args.roll_relax_steps is not None
   if args.roll_relax_steps is None:
     args.roll_relax_steps = 10 if args.demo_physics else 0
   if args.yaw_relax_steps is None:
@@ -751,6 +753,8 @@ def main(argv=None, *, case=None):
   if flip_sdim == 54:
     flip_hlen = 3
     if not args.demo_physics:
+      if not user_set_roll_relax_steps:
+        args.roll_relax_steps = 5
       if not user_set_turn_relax_steps:
         args.turn_relax_steps = 4
       if not user_set_turn_relax_alpha:
@@ -784,6 +788,7 @@ def main(argv=None, *, case=None):
   sensor_rng = np.random.default_rng(args.seed + 10007)
   gyro_period = max(1, int(round(20.0 / args.gyro_hz)))
   yaw_drift_rad = 0.0
+  skill_start_time = 0.0
   yaw_drift_rate = sensor_rng.uniform(-hardware.GYRO_DRIFT_RAD_S, hardware.GYRO_DRIFT_RAD_S) if hardware_sensors else 0.0
   max_cardinal_twist = 0.0
   turning_range = (0.0, 0.0)
@@ -804,7 +809,7 @@ def main(argv=None, *, case=None):
       vector = sensor_rng.normal(0.0, np.deg2rad(args.gyro_noise_deg), size=3)
       angle = np.linalg.norm(vector)
       noise = np.array([np.cos(angle / 2), *(np.sin(angle / 2) * vector / max(angle, 1e-12))])
-      half_drift = yaw_drift_rate * d.time / 2
+      half_drift = yaw_drift_rate * (d.time - skill_start_time) / 2
       drift = np.array([np.cos(half_drift), 0.0, 0.0, np.sin(half_drift)])
       return quat_mul(drift, quat_mul(noise, true_quat))
     q_norm = np.asarray(true_quat, dtype=np.float64)
@@ -909,7 +914,7 @@ def main(argv=None, *, case=None):
     mujoco.mj_forward(m, d)
 
   def run_reorient(mode: str, move_idx: int, move_str: str, next_skill: str = "turn") -> bool:
-    nonlocal key, total_steps, dropped, last_skill
+    nonlocal key, total_steps, dropped, last_skill, skill_start_time
     relax_n = args.yaw_relax_steps if mode == "yaw" else args.roll_relax_steps
     relax_alpha = args.yaw_relax_alpha if mode == "yaw" else 1.0
     if mode == "yaw" and not args.demo_physics and last_skill == "yaw" and args.inter_yaw_relax_alpha > 0.0:
@@ -921,7 +926,13 @@ def main(argv=None, *, case=None):
         or (args.yaw_relax_mode == "after_turn" and last_skill == "turn")
     )
     if relax_n > 0 and relax_alpha > 0.0 and yaw_relax_ok and m.nkey > 0 and (args.demo_physics or total_steps > 0):
-      home_ctrl = np.clip(m.key_ctrl[0].copy(), lowers, uppers)
+      use_open_relax = (
+          not args.demo_physics
+          and flip_sdim == 54
+          and (mode == "roll" or (mode == "yaw" and d.site_xpos[cube_sid][0] < 0.084))
+      )
+      base_relax_ctrl = ROLL_OPEN_CTRL if use_open_relax else m.key_ctrl[0].copy()
+      home_ctrl = np.clip(base_relax_ctrl, lowers, uppers)
       start_ctrl = np.clip(requested_ctrl.copy(), lowers, uppers)
       target_ctrl = (1.0 - relax_alpha) * start_ctrl + relax_alpha * home_ctrl
       for r_i in range(1, relax_n + 1):
@@ -941,6 +952,7 @@ def main(argv=None, *, case=None):
           print(f"  [Move {move_idx} {move_str}] Detent slipped during pre-{mode.upper()} relax")
           return False
     set_contact_mode(mode)
+    skill_start_time = float(d.time)
     roll_scale = args.roll_action_scale
     if mode == "roll":
       rel_mm = (d.site_xpos[cube_sid] - d.site_xpos[palm_sid]) * 1000.0
@@ -1085,7 +1097,7 @@ def main(argv=None, *, case=None):
     return False
 
   def run_turn_u(n_ccw: int, move_idx: int, move_str: str, wrist_roll: bool) -> bool:
-    nonlocal key, total_steps, dropped, last_skill
+    nonlocal key, total_steps, dropped, last_skill, skill_start_time
     alignment_tol = np.deg2rad(args.flip_tol_deg)
     cube_quat = d.qpos[c_qadr + 3 : c_qadr + 7]
     if quat_angle_err(cube_quat, np.array([1.0, 0.0, 0.0, 0.0])) > alignment_tol:
@@ -1170,6 +1182,7 @@ def main(argv=None, *, case=None):
       print(f"  [Move {move_idx} {move_str}] Cube tilted during TurnU preparation")
       return False
 
+    skill_start_time = float(d.time)
     hand_q = d.qpos[hand_qids].copy()
     motor_targets = np.clip(requested_ctrl.copy(), lowers, uppers)
     qpos_hist = np.tile(encoder_sample(hand_q), 3)
@@ -1369,7 +1382,7 @@ def main(argv=None, *, case=None):
       wrist_roll = route == ("roll",) and d.site_xpos[cube_sid][0] < ROLL_SETTLE_MIN_X
       route_ok = True
       for r_idx, action in enumerate(route):
-        next_skill = route[r_idx + 1] if r_idx + 1 < len(route) else "turn"
+        next_skill = "roll" if "roll" in route[r_idx + 1:] else "turn"
         if not run_reorient(action, index + 1, move, next_skill=next_skill):
           route_ok = False
           break
@@ -1392,8 +1405,13 @@ def main(argv=None, *, case=None):
     for index, skill in enumerate(args.test_chain, 1):
       print(f"Primitive {index}/{len(args.test_chain)} {skill}: start x={d.site_xpos[cube_sid][0]:.4f} m")
       if skill in ORIENTATION_ACTIONS:
-        raw_next = args.test_chain[index] if index < len(args.test_chain) else "turn"
-        next_skill = raw_next if raw_next in ORIENTATION_ACTIONS else "turn"
+        next_skill = "turn"
+        for rem_skill in args.test_chain[index:]:
+          if rem_skill == "roll":
+            next_skill = "roll"
+            break
+          if rem_skill not in ORIENTATION_ACTIONS:
+            break
         passed = run_reorient(skill, index, skill, next_skill=next_skill)
       else:
         passed = run_turn_u(int(skill[1:] or "1"), index, skill, False)
