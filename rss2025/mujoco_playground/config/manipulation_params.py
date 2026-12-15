@@ -173,7 +173,7 @@ def brax_ppo_config(
         policy_obs_key="state",
         value_obs_key="privileged_state",
     )
-  elif env_name in ("AmazingHandCubeReorient", "AmazingHandCubeRoll90Real"):
+  elif env_name in ("AmazingHandCubeReorient", "AmazingHandCubeRoll90Real", "AmazingHandCubeRoll90ZeroCam"):
     rl_config.num_timesteps = 100_000_000
     rl_config.num_evals = 20
     rl_config.num_minibatches = 32

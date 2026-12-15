@@ -1,0 +1,51 @@
+seed,status,sim_time,peak_twist_deg,summary,last_error
+1,FAIL,,36.8,=== SOLVE INCOMPLETE (14/21 moves verified; 119.05s sim time; 0 drops at stop; 0 alternate routes tried) ===,[Move 15 R2] YAW TIMEOUT (closest error=17.3 deg; peak layer twist=10.4 deg; cube=[0.0546; 0.0064; 0.0286] m; hinge=-0.2 deg)
+2,FAIL,,28.7,=== SOLVE INCOMPLETE (7/21 moves verified; 58.10s sim time; 0 drops at stop; 0 alternate routes tried) ===,[Move 8 R2] YAW TIMEOUT (closest error=99.3 deg; peak layer twist=4.4 deg; cube=[0.0594; 0.0149; 0.0286] m; hinge=+0.0 deg)
+3,PASS,140.8,31.7,=== FULL SOLVE SUCCEEDED! (21 moves in 140.8s sim time; 0 drops) ===,
+4,FAIL,,30.7,=== SOLVE INCOMPLETE (3/21 moves verified; 26.85s sim time; 0 drops at stop; 0 alternate routes tried) ===,[Move 4 L'] Layer passed the intended detent: 145.3 deg for target 90 deg
+5,PASS,137.4,34.3,=== FULL SOLVE SUCCEEDED! (21 moves in 137.4s sim time; 0 drops) ===,
+6,PASS,160.3,29.5,=== FULL SOLVE SUCCEEDED! (22 moves in 160.3s sim time; 0 drops) ===,
+7,PASS,145.4,31.5,=== FULL SOLVE SUCCEEDED! (21 moves in 145.4s sim time; 0 drops) ===,
+8,FAIL,,47.6,=== SOLVE INCOMPLETE (15/19 moves verified; 96.35s sim time; 0 drops at stop; 0 alternate routes tried) ===,[Move 16 U] Layer left its detent during yaw: 47.6 deg
+9,PASS,169.2,28.2,=== FULL SOLVE SUCCEEDED! (20 moves in 169.2s sim time; 0 drops) ===,
+10,FAIL,,24.8,=== SOLVE INCOMPLETE (2/20 moves verified; 30.40s sim time; 0 drops at stop; 0 alternate routes tried) ===,[Move 3 L2] YAW TIMEOUT (closest error=102.2 deg; peak layer twist=4.2 deg; cube=[0.0598; 0.0158; 0.0286] m; hinge=+0.0 deg)
+11,FAIL,,25.1,=== SOLVE INCOMPLETE (0/21 moves verified; 7.30s sim time; 0 drops at stop; 0 alternate routes tried) ===,[Move 1 R'] Layer passed the intended detent: 138.6 deg for target 90 deg
+12,PASS,157.2,32.3,=== FULL SOLVE SUCCEEDED! (21 moves in 157.2s sim time; 0 drops) ===,
+13,FAIL,,45.5,=== SOLVE INCOMPLETE (10/20 moves verified; 74.85s sim time; 0 drops at stop; 0 alternate routes tried) ===,[Move 11 D'] Layer left its detent during roll: 45.5 deg
+14,FAIL,,33.3,=== SOLVE INCOMPLETE (10/17 moves verified; 86.90s sim time; 0 drops at stop; 0 alternate routes tried) ===,[Move 11 U2] YAW TIMEOUT (closest error=103.2 deg; peak layer twist=4.9 deg; cube=[0.0595; 0.0164; 0.0286] m; hinge=+0.0 deg)
+15,FAIL,,34.6,=== SOLVE INCOMPLETE (16/20 moves verified; 115.35s sim time; 0 drops at stop; 0 alternate routes tried) ===,[Move 17 D'] Layer passed the intended detent: 136.4 deg for target 90 deg
+16,FAIL,,28.7,=== SOLVE INCOMPLETE (4/21 moves verified; 43.60s sim time; 0 drops at stop; 0 alternate routes tried) ===,[Move 5 D'] YAW TIMEOUT (closest error=105.8 deg; peak layer twist=3.8 deg; cube=[0.0594; 0.016; 0.0286] m; hinge=+0.0 deg)
+17,FAIL,,26.2,=== SOLVE INCOMPLETE (5/20 moves verified; 53.25s sim time; 0 drops at stop; 0 alternate routes tried) ===,[Move 6 B'] YAW TIMEOUT (closest error=104.6 deg; peak layer twist=4.1 deg; cube=[0.0601; 0.0149; 0.0286] m; hinge=+0.0 deg)
+18,FAIL,,30.0,=== SOLVE INCOMPLETE (19/21 moves verified; 154.50s sim time; 0 drops at stop; 0 alternate routes tried) ===,[Move 20 R2] YAW TIMEOUT (closest error=98.6 deg; peak layer twist=3.9 deg; cube=[0.0602; 0.0142; 0.0286] m; hinge=+0.0 deg)
+19,FAIL,,31.9,=== SOLVE INCOMPLETE (1/22 moves verified; 7.45s sim time; 0 drops at stop; 0 alternate routes tried) ===,[Move 2 D'] Layer passed the intended detent: 136.4 deg for target 90 deg
+20,FAIL,,30.6,=== SOLVE INCOMPLETE (12/21 moves verified; 104.65s sim time; 0 drops at stop; 0 alternate routes tried) ===,[Move 13 L2] YAW TIMEOUT (closest error=15.0 deg; peak layer twist=9.8 deg; cube=[0.0548; 0.0062; 0.0286] m; hinge=+0.7 deg)
+21,FAIL,,29.4,=== SOLVE INCOMPLETE (13/21 moves verified; 91.85s sim time; 0 drops at stop; 0 alternate routes tried) ===,[Move 14 U'] Layer passed the intended detent: 138.9 deg for target 90 deg
+22,FAIL,,30.8,=== SOLVE INCOMPLETE (14/21 moves verified; 96.70s sim time; 0 drops at stop; 0 alternate routes tried) ===,[Move 15 U2] Layer passed the intended detent: 227.9 deg for target 180 deg
+23,FAIL,,20.7,=== SOLVE INCOMPLETE (1/21 moves verified; 23.45s sim time; 0 drops at stop; 0 alternate routes tried) ===,[Move 2 B'] YAW TIMEOUT (closest error=97.9 deg; peak layer twist=4.4 deg; cube=[0.0598; 0.0144; 0.0286] m; hinge=+0.0 deg)
+24,FAIL,,29.7,=== SOLVE INCOMPLETE (1/22 moves verified; 9.50s sim time; 0 drops at stop; 0 alternate routes tried) ===,[Move 2 R2] Layer passed the intended detent: 138.3 deg for target 90 deg
+25,FAIL,,30.0,=== SOLVE INCOMPLETE (6/22 moves verified; 50.00s sim time; 0 drops at stop; 0 alternate routes tried) ===,[Move 7 B] Layer passed the intended detent: 137.2 deg for target 90 deg
+26,FAIL,,28.7,=== SOLVE INCOMPLETE (16/20 moves verified; 134.70s sim time; 0 drops at stop; 0 alternate routes tried) ===,[Move 17 F2] YAW TIMEOUT (closest error=101.0 deg; peak layer twist=4.1 deg; cube=[0.0597; 0.0143; 0.0286] m; hinge=+0.0 deg)
+27,FAIL,,28.9,=== SOLVE INCOMPLETE (3/21 moves verified; 28.40s sim time; 0 drops at stop; 0 alternate routes tried) ===,[Move 4 B2] YAW TIMEOUT (closest error=103.4 deg; peak layer twist=4.2 deg; cube=[0.0588; 0.0147; 0.0286] m; hinge=+0.0 deg)
+28,FAIL,,24.3,=== SOLVE INCOMPLETE (0/21 moves verified; 6.45s sim time; 0 drops at stop; 0 alternate routes tried) ===,[Move 1 R'] Layer passed the intended detent: 138.5 deg for target 90 deg
+29,FAIL,,32.4,=== SOLVE INCOMPLETE (6/20 moves verified; 51.45s sim time; 0 drops at stop; 0 alternate routes tried) ===,[Move 7 B'] Layer passed the intended detent: 136.9 deg for target 90 deg
+30,FAIL,,31.5,=== SOLVE INCOMPLETE (20/21 moves verified; 170.35s sim time; 0 drops at stop; 0 alternate routes tried) ===,[Move 21 R2] YAW TIMEOUT (closest error=98.4 deg; peak layer twist=4.3 deg; cube=[0.0595; 0.0142; 0.0286] m; hinge=+0.0 deg)
+31,PASS,130.1,36.7,=== FULL SOLVE SUCCEEDED! (20 moves in 130.1s sim time; 0 drops) ===,
+32,FAIL,,28.1,=== SOLVE INCOMPLETE (6/20 moves verified; 54.05s sim time; 0 drops at stop; 0 alternate routes tried) ===,[Move 7 D'] YAW TIMEOUT (closest error=13.6 deg; peak layer twist=9.0 deg; cube=[0.0551; 0.0065; 0.0286] m; hinge=+0.2 deg)
+33,PASS,123.2,34.4,=== FULL SOLVE SUCCEEDED! (20 moves in 123.2s sim time; 0 drops) ===,
+34,PASS,162.0,32.5,=== FULL SOLVE SUCCEEDED! (22 moves in 162.0s sim time; 0 drops) ===,
+35,FAIL,,29.6,=== SOLVE INCOMPLETE (8/22 moves verified; 58.60s sim time; 0 drops at stop; 0 alternate routes tried) ===,[Move 9 U'] YAW TIMEOUT (closest error=14.4 deg; peak layer twist=12.7 deg; cube=[0.0523; 0.0077; 0.0285] m; hinge=+0.1 deg)
+36,FAIL,,31.3,=== SOLVE INCOMPLETE (18/21 moves verified; 132.25s sim time; 0 drops at stop; 0 alternate routes tried) ===,[Move 19 F2] YAW TIMEOUT (closest error=99.6 deg; peak layer twist=4.6 deg; cube=[0.0596; 0.014; 0.0286] m; hinge=+0.0 deg)
+37,FAIL,,30.2,=== SOLVE INCOMPLETE (18/20 moves verified; 148.65s sim time; 0 drops at stop; 0 alternate routes tried) ===,[Move 19 L2] YAW TIMEOUT (closest error=98.6 deg; peak layer twist=4.8 deg; cube=[0.0598; 0.0146; 0.0286] m; hinge=+0.0 deg)
+38,FAIL,,9.3,=== SOLVE INCOMPLETE (0/21 moves verified; 16.00s sim time; 0 drops at stop; 0 alternate routes tried) ===,[Move 1 B] YAW TIMEOUT (closest error=20.4 deg; peak layer twist=9.3 deg; cube=[0.0551; 0.0061; 0.0286] m; hinge=+0.4 deg)
+39,FAIL,,29.8,=== SOLVE INCOMPLETE (14/21 moves verified; 111.70s sim time; 0 drops at stop; 0 alternate routes tried) ===,[Move 15 R2] YAW TIMEOUT (closest error=100.4 deg; peak layer twist=5.0 deg; cube=[0.0525; 0.0179; 0.0286] m; hinge=+0.0 deg)
+40,FAIL,,27.2,=== SOLVE INCOMPLETE (6/16 moves verified; 52.35s sim time; 0 drops at stop; 0 alternate routes tried) ===,[Move 7 F] YAW TIMEOUT (closest error=98.1 deg; peak layer twist=4.5 deg; cube=[0.0601; 0.0159; 0.0286] m; hinge=+0.0 deg)
+41,FAIL,,34.4,=== SOLVE INCOMPLETE (9/21 moves verified; 78.80s sim time; 0 drops at stop; 0 alternate routes tried) ===,[Move 10 B2] YAW TIMEOUT (closest error=19.2 deg; peak layer twist=21.3 deg; cube=[0.0551; 0.0063; 0.0286] m; hinge=-0.2 deg)
+42,FAIL,,26.1,=== SOLVE INCOMPLETE (4/19 moves verified; 51.10s sim time; 0 drops at stop; 0 alternate routes tried) ===,[Move 5 R'] YAW TIMEOUT (closest error=17.8 deg; peak layer twist=14.4 deg; cube=[0.0547; 0.006; 0.0285] m; hinge=+0.1 deg)
+43,FAIL,,30.8,=== SOLVE INCOMPLETE (5/21 moves verified; 46.00s sim time; 0 drops at stop; 0 alternate routes tried) ===,[Move 6 B'] YAW TIMEOUT (closest error=20.4 deg; peak layer twist=12.4 deg; cube=[0.0554; 0.0061; 0.0286] m; hinge=+0.5 deg)
+44,FAIL,,34.5,=== SOLVE INCOMPLETE (18/22 moves verified; 150.05s sim time; 0 drops at stop; 0 alternate routes tried) ===,[Move 19 B2] YAW TIMEOUT (closest error=99.8 deg; peak layer twist=4.2 deg; cube=[0.0599; 0.0159; 0.0286] m; hinge=+0.0 deg)
+45,PASS,132.3,35.5,=== FULL SOLVE SUCCEEDED! (21 moves in 132.3s sim time; 0 drops) ===,
+46,FAIL,,26.7,=== SOLVE INCOMPLETE (9/21 moves verified; 92.00s sim time; 0 drops at stop; 0 alternate routes tried) ===,[Move 10 D] YAW TIMEOUT (closest error=103.4 deg; peak layer twist=4.2 deg; cube=[0.06; 0.0148; 0.0286] m; hinge=+0.0 deg)
+47,FAIL,,25.8,=== SOLVE INCOMPLETE (3/20 moves verified; 42.95s sim time; 0 drops at stop; 0 alternate routes tried) ===,[Move 4 R'] YAW TIMEOUT (closest error=22.0 deg; peak layer twist=11.8 deg; cube=[0.0551; 0.0057; 0.0286] m; hinge=+0.5 deg)
+48,PASS,149.5,31.3,=== FULL SOLVE SUCCEEDED! (21 moves in 149.5s sim time; 0 drops) ===,
+49,PASS,137.2,34.3,=== FULL SOLVE SUCCEEDED! (21 moves in 137.2s sim time; 0 drops) ===,
+50,FAIL,,30.6,=== SOLVE INCOMPLETE (5/21 moves verified; 50.60s sim time; 0 drops at stop; 0 alternate routes tried) ===,[Move 6 U'] YAW TIMEOUT (closest error=106.2 deg; peak layer twist=2.7 deg; cube=[0.0597; 0.016; 0.0286] m; hinge=+0.0 deg)
