@@ -1,0 +1,38 @@
+[
+  {
+    "checkpoint": "/home/kelga/robotics/logs/AmazingHandCubeRoll90ZeroCam-20261215-171943-phase4_zerocam_15m/checkpoints/000003932160",
+    "episodes": 128,
+    "success": 19,
+    "drops": 2,
+    "peak_twist_deg": 70.89781951904297,
+    "success_peak_twist_deg": 27.473766326904297,
+    "passed": false
+  },
+  {
+    "checkpoint": "/home/kelga/robotics/logs/AmazingHandCubeRoll90ZeroCam-20261215-171943-phase4_zerocam_15m/checkpoints/000007864320",
+    "episodes": 128,
+    "success": 43,
+    "drops": 2,
+    "peak_twist_deg": 70.89781188964844,
+    "success_peak_twist_deg": 27.864582061767578,
+    "passed": false
+  },
+  {
+    "checkpoint": "/home/kelga/robotics/logs/AmazingHandCubeRoll90ZeroCam-20261215-171943-phase4_zerocam_15m/checkpoints/000011796480",
+    "episodes": 128,
+    "success": 76,
+    "drops": 2,
+    "peak_twist_deg": 70.8978500366211,
+    "success_peak_twist_deg": 27.468883514404297,
+    "passed": false
+  },
+  {
+    "checkpoint": "/home/kelga/robotics/logs/AmazingHandCubeRoll90ZeroCam-20261215-171943-phase4_zerocam_15m/checkpoints/000015728640",
+    "episodes": 128,
+    "success": 102,
+    "drops": 2,
+    "peak_twist_deg": 70.89787292480469,
+    "success_peak_twist_deg": 27.588348388671875,
+    "passed": false
+  }
+]

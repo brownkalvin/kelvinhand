@@ -1,5 +1,6 @@
 """Reorient task for Pollen Robotics Amazing Hand (56mm cube, palm-up)."""
 
+from pathlib import Path
 from typing import Any, Dict, Optional, Union
 
 import jax
@@ -14,6 +15,7 @@ from mujoco_playground._src import mjx_env
 from mujoco_playground._src import reward
 from mujoco_playground._src.manipulation.amazing_hand import amazing_hand_constants as consts
 from mujoco_playground._src.manipulation.amazing_hand import base as amazing_hand_base
+from mujoco_playground._src.manipulation.amazing_hand import hardware
 
 
 def default_config() -> config_dict.ConfigDict:
@@ -825,6 +827,7 @@ def domain_randomize_real(model: mjx.Model, rng: jax.Array):
 def roll90_zerocam_config() -> config_dict.ConfigDict:
   """Config for zero-camera 54-dim Roll90Real with 10 Hz BLE gyro and encoder noise."""
   cfg = roll90_real_config()
+  cfg.phase4 = True
   cfg.reward_config.scales.slice_twist = -22.0
   cfg.reward_config.scales.y_guard = -25.0
   cfg.settle_y_min = -0.0005
@@ -832,15 +835,15 @@ def roll90_zerocam_config() -> config_dict.ConfigDict:
   cfg.settle_z_max = 0.0335
   cfg.settle_ori_rad = 0.22
   cfg.settle_twist_rad = 0.08
+  cfg.max_layer_twist_deg = 28.0
   cfg.obs_noise.scales.joint_pos = 0.035
-  cfg.gyro_update_steps = 2
-  cfg.gyro_noise_deg = 3.0
-  cfg.gyro_drift_init_deg = 2.0
-  cfg.gyro_drift_walk_deg = 0.3
-  cfg.gyro_drift_max_deg = 4.0
+  cfg.detent_min, cfg.detent_max = hardware.DETENT_NM
   cfg.reset_x_range = [0.078, 0.098]
   cfg.reset_y_range = [-0.012, 0.014]
   cfg.reset_z_range = [0.045, 0.053]
+  cfg.reset_ctrl_noise = 0.03
+  cfg.spawn_table = "roll90_reset_bank.npz"
+  cfg.max_action_delay = 2
   return cfg
 
 
@@ -854,20 +857,24 @@ class CubeRoll90ZeroCam(CubeRoll90Real):
   ):
     super().__init__(config=config, config_overrides=config_overrides)
     self._cube_center_sid = self._mj_model.site("cube_center").id
-
-  def _sample_gyro_quat(
-      self, rng: jax.Array, true_quat: jax.Array, yaw_drift: jax.Array
-  ) -> jax.Array:
-    """Emulate 10 Hz GAN i4 Leap BLE quaternion with 3D jitter and slow +Z yaw drift."""
-    rng_ax, rng_ang = jax.random.split(rng)
-    sigma = float(np.deg2rad(float(self._config.gyro_noise_deg)))
-    axis = math.normalize(jax.random.normal(rng_ax, (3,)))
-    ang = jp.clip(jax.random.normal(rng_ang, ()) * sigma, -2.0 * sigma, 2.0 * sigma)
-    q_noise = math.axis_angle_to_quat(axis, ang)
-    q_drift = math.axis_angle_to_quat(jp.array([0.0, 0.0, 1.0]), yaw_drift)
-    return math.normalize(
-        math.quat_mul(q_drift, math.quat_mul(math.normalize(true_quat), q_noise))
-    )
+    cube_jid = self._mj_model.joint("cube_freejoint").id
+    self._cube_dof_adr = int(self._mj_model.jnt_dofadr[cube_jid])
+    spawn_table_name = self._config.get("spawn_table", "")
+    self._spawn_table = None
+    self._reset_bank = None
+    if spawn_table_name:
+      table_path = Path(__file__).parent / spawn_table_name
+      if table_path.suffix == ".npz":
+        bank = np.load(table_path)
+        self._reset_bank = (
+            jp.asarray(bank["qpos68"], dtype=jp.float32),
+            jp.asarray(bank["ctrl8"], dtype=jp.float32),
+            jp.asarray(bank["pos3"], dtype=jp.float32),
+        )
+      else:
+        self._spawn_table = jp.asarray(np.load(table_path), dtype=jp.float32)
+    hardware.configure_nominal(self._mj_model)
+    self._mjx_model = mjx_env.put_model(self._mj_model, impl=self._config.impl)
 
   def _zerocam_obs(
       self,
@@ -903,49 +910,70 @@ class CubeRoll90ZeroCam(CubeRoll90Real):
         ang_rng,
         u_rng,
         det_rng,
-        drift_rng,
-        gyro_rng,
+        hardware_rng,
         q_rng,
         pert1,
         pert2,
         pert3,
-    ) = jax.random.split(rng, 15)
-
-    init_ctrl = jp.clip(
-        self._init_ctrl + 0.08 * jax.random.normal(ctrl_rng, (consts.NU,)),
-        self._lowers,
-        self._uppers,
-    )
+    ) = jax.random.split(rng, 14)
 
     goal_quat = math.axis_angle_to_quat(jp.array([1.0, 0.0, 0.0]), jp.pi / 2.0)
     axis = math.normalize(jax.random.normal(ax_rng, (3,)))
     angle = jax.random.uniform(ang_rng, (), minval=-0.12, maxval=0.12)
     start_quat = math.axis_angle_to_quat(axis, angle)
 
-    rx = jax.random.uniform(
-        px_rng,
-        (),
-        minval=float(self._config.reset_x_range[0]),
-        maxval=float(self._config.reset_x_range[1]),
-    )
-    ry = jax.random.uniform(
-        py_rng,
-        (),
-        minval=float(self._config.reset_y_range[0]),
-        maxval=float(self._config.reset_y_range[1]),
-    )
-    rz = jax.random.uniform(
-        pz_rng,
-        (),
-        minval=float(self._config.reset_z_range[0]),
-        maxval=float(self._config.reset_z_range[1]),
-    )
-    rz = jp.where(ry < -0.004, jp.maximum(rz, 0.051), rz)
-    start_pos = jp.array([rx, ry, rz])
-
-    qpos = self._init_q.at[self._cube_qids].set(jp.concatenate([start_pos, start_quat]))
-    u_init = jax.random.uniform(u_rng, (), minval=-0.04, maxval=0.04)
-    qpos = qpos.at[self._layer_qpos_adr].set(u_init)
+    if self._reset_bank is not None:
+      bank_q68, bank_c8, bank_p3 = self._reset_bank
+      idx = jax.random.randint(px_rng, (), 0, bank_p3.shape[0])
+      init_ctrl = bank_c8[idx]
+      xy_jitter = jax.random.uniform(py_rng, (2,), minval=-0.0002, maxval=0.0002)
+      start_pos = bank_p3[idx].at[:2].add(xy_jitter)
+      u_init = jax.random.uniform(u_rng, (), minval=-0.02, maxval=0.02)
+      qpos = (
+          self._init_q.at[:68]
+          .set(bank_q68[idx])
+          .at[self._cube_qids]
+          .set(jp.concatenate([start_pos, start_quat]))
+          .at[self._layer_qpos_adr]
+          .set(u_init)
+      )
+    else:
+      ctrl_noise = float(self._config.get("reset_ctrl_noise", 0.03))
+      init_ctrl = jp.clip(
+          self._init_ctrl + ctrl_noise * jax.random.normal(ctrl_rng, (consts.NU,)),
+          self._lowers,
+          self._uppers,
+      )
+      if self._spawn_table is not None:
+        idx = jax.random.randint(px_rng, (), 0, self._spawn_table.shape[0])
+        start_pos = self._spawn_table[idx] + jax.random.uniform(
+            py_rng, (3,), minval=-0.0003, maxval=0.0003
+        )
+      else:
+        rx = jax.random.uniform(
+            px_rng,
+            (),
+            minval=float(self._config.reset_x_range[0]),
+            maxval=float(self._config.reset_x_range[1]),
+        )
+        ry = jax.random.uniform(
+            py_rng,
+            (),
+            minval=float(self._config.reset_y_range[0]),
+            maxval=float(self._config.reset_y_range[1]),
+        )
+        rz = jax.random.uniform(
+            pz_rng,
+            (),
+            minval=float(self._config.reset_z_range[0]),
+            maxval=float(self._config.reset_z_range[1]),
+        )
+        rz = jp.where(ry < -0.004, jp.maximum(rz, 0.051), rz)
+        start_pos = jp.array([rx, ry, rz])
+      qpos = self._init_q.at[self._hand_qids].set(init_ctrl)
+      qpos = qpos.at[self._cube_qids].set(jp.concatenate([start_pos, start_quat]))
+      u_init = jax.random.uniform(u_rng, (), minval=-0.04, maxval=0.04)
+      qpos = qpos.at[self._layer_qpos_adr].set(u_init)
     qvel = jp.zeros(self.mjx_model.nv)
 
     data = mjx_env.make_data(
@@ -995,14 +1023,8 @@ class CubeRoll90ZeroCam(CubeRoll90Real):
         minval=float(self._config.detent_min),
         maxval=float(self._config.detent_max),
     )
-    drift_init = float(np.deg2rad(float(self._config.gyro_drift_init_deg)))
-    yaw_drift = jax.random.uniform(drift_rng, (), minval=-drift_init, maxval=drift_init)
-    gyro_quat = self._sample_gyro_quat(gyro_rng, start_quat, yaw_drift)
-
     hand_q = data.qpos[self._hand_qids]
-    noisy_q0 = hand_q + (
-        2.0 * jax.random.uniform(q_rng, shape=(consts.NU,)) - 1.0
-    ) * self._config.obs_noise.level * self._config.obs_noise.scales.joint_pos
+    noisy_q0 = hardware.noisy_joints(q_rng, hand_q)
     h_len = int(self._config.history_len)
 
     info: dict[str, Any] = {
@@ -1024,8 +1046,13 @@ class CubeRoll90ZeroCam(CubeRoll90Real):
         "last_pert_step": jp.array([-jp.inf], dtype=float),
         "settle_steps": jp.array(0, dtype=jp.int32),
         "detent_k": detent_k,
-        "yaw_drift": yaw_drift,
-        "gyro_quat": gyro_quat,
+        **hardware.reset_info(
+            hardware_rng,
+            data.ctrl,
+            self.get_cube_orientation(data),
+            max_delay=int(self._config.get("max_action_delay", 2)),
+        ),
+        "peak_twist": jp.abs(u_init),
         "qpos_hist": jp.tile(noisy_q0, h_len),
         "act_hist": jp.zeros(h_len * consts.NU),
     }
@@ -1043,6 +1070,8 @@ class CubeRoll90ZeroCam(CubeRoll90Real):
     metrics["success_count"] = jp.zeros((), dtype=jp.float32)
     metrics["dropped"] = jp.zeros((), dtype=jp.float32)
     metrics["layer_twist_deg"] = jp.zeros((), dtype=jp.float32)
+    metrics["peak_layer_twist_deg"] = jp.zeros((), dtype=jp.float32)
+    metrics["layer_slip"] = jp.zeros((), dtype=jp.float32)
     return mjx_env.State(data, obs, jp.zeros((), dtype=jp.float32), jp.zeros((), dtype=jp.float32), metrics, info)
 
   def step(self, state: mjx_env.State, action: jax.Array) -> mjx_env.State:
@@ -1053,13 +1082,16 @@ class CubeRoll90ZeroCam(CubeRoll90Real):
       info["last_pert_step"] = state.info["last_pert_step"]
 
     delta = action * self._config.action_scale
-    motor_targets = state.data.ctrl + delta
+    motor_targets = info["motor_targets"] + delta
     motor_targets = jp.clip(motor_targets, self._lowers, self._uppers)
     motor_targets = (
         self._config.ema_alpha * motor_targets
         + (1.0 - self._config.ema_alpha) * info["motor_targets"]
     )
 
+    servo_target, info["target_buffer"] = hardware.dequeue(
+        info, motor_targets, state.data.ctrl, self.dt
+    )
     prev_ori_error = self._cube_orientation_error(state.data)
     detent_k = info["detent_k"]
 
@@ -1067,15 +1099,19 @@ class CubeRoll90ZeroCam(CubeRoll90Real):
       th = d.qpos[self._layer_qpos_adr]
       tau = -detent_k * (0.75 * jp.sin(4.0 * th) + 0.25 * jp.sin(8.0 * th))
       d = d.replace(qfrc_applied=d.qfrc_applied.at[self._layer_dof_adr].set(tau))
-      d = mjx_env.step(self.mjx_model, d, motor_targets, 1)
-      return d, None
+      d = mjx_env.step(self.mjx_model, d, servo_target, 1)
+      return d, jp.abs(d.qpos[self._layer_qpos_adr])
 
-    data, _ = jax.lax.scan(substep, state.data, None, length=self.n_substeps)
+    data, twist_samples = jax.lax.scan(substep, state.data, None, length=self.n_substeps)
     info["motor_targets"] = motor_targets
 
     ori_error = self._cube_orientation_error(data)
     twist = jp.abs(data.qpos[self._layer_qpos_adr])
-    done = self._get_termination(data, info)
+    step_peak = jp.max(twist_samples)
+    info["peak_twist"] = jp.maximum(info["peak_twist"], step_peak)
+    dropped = self._get_termination(data, info)
+    slipped = info["peak_twist"] >= jp.deg2rad(self._config.max_layer_twist_deg)
+    done = dropped | slipped
 
     speed = jp.linalg.norm(self.get_cube_angvel(data))
     cube_center = data.site_xpos[self._cube_center_sid]
@@ -1104,7 +1140,7 @@ class CubeRoll90ZeroCam(CubeRoll90Real):
     info["teacher_state"] = teacher_obs["state"]
 
     rewards = self._get_reward(data, action, info, state.metrics, done, prev_ori_error)
-    rewards["slice_twist"] = jp.square(twist)
+    rewards["slice_twist"] = jp.square(step_peak)
     rewards["wrist_guard"] = jp.maximum(float(self._config.wrist_x_min) - cube_center[0], 0.0)
     rewards["y_guard"] = jp.maximum(jp.abs(cube_center[1] - 0.002) - 0.0015, 0.0)
     rewards = {
@@ -1121,29 +1157,20 @@ class CubeRoll90ZeroCam(CubeRoll90Real):
     info["last_act"] = action
 
     # Update 54-dim zero-camera observation histories AFTER step & action (matches FlipYawReal & solve_sim.py).
-    info["rng"], q_rng, drift_rng, gyro_rng = jax.random.split(info["rng"], 4)
-    noisy_q = data.qpos[self._hand_qids] + (
-        2.0 * jax.random.uniform(q_rng, shape=(consts.NU,)) - 1.0
-    ) * self._config.obs_noise.level * self._config.obs_noise.scales.joint_pos
+    info["rng"], q_rng, gyro_rng = jax.random.split(info["rng"], 3)
+    noisy_q = hardware.noisy_joints(q_rng, data.qpos[self._hand_qids])
     info["qpos_hist"] = jp.concatenate([noisy_q, info["qpos_hist"][:-consts.NU]])
     info["act_hist"] = jp.concatenate([action, info["act_hist"][:-consts.NU]])
-
-    drift_walk = float(np.deg2rad(float(self._config.gyro_drift_walk_deg)))
-    drift_max = float(np.deg2rad(float(self._config.gyro_drift_max_deg)))
-    cand_drift = jp.clip(
-        info["yaw_drift"] + jax.random.normal(drift_rng, ()) * drift_walk,
-        -drift_max,
-        drift_max,
+    info["gyro_quat"] = hardware.update_gyro(
+        gyro_rng, info, self.get_cube_orientation(data), step_num, self.dt
     )
-    cand_gyro = self._sample_gyro_quat(gyro_rng, self.get_cube_orientation(data), cand_drift)
-    update_gyro = (step_num % int(self._config.gyro_update_steps)) == 0
-    info["yaw_drift"] = jp.where(update_gyro, cand_drift, info["yaw_drift"])
-    info["gyro_quat"] = jp.where(update_gyro, cand_gyro, info["gyro_quat"])
 
     obs = self._zerocam_obs(data, info, teacher_obs)
 
     metrics = dict(state.metrics)
-    metrics["dropped"] = self._get_termination(data, info).astype(jp.float32)
+    metrics["dropped"] = dropped.astype(jp.float32)
+    metrics["layer_slip"] = slipped.astype(jp.float32)
+    metrics["peak_layer_twist_deg"] = jp.rad2deg(info["peak_twist"]).astype(jp.float32)
     metrics["layer_twist_deg"] = (twist * (180.0 / 3.14159265)).astype(jp.float32)
     metrics["steps_since_last_success"] = info["steps_since_last_success"].astype(jp.float32)
     metrics["success_count"] = info["success_count"].astype(jp.float32)
@@ -1154,3 +1181,9 @@ class CubeRoll90ZeroCam(CubeRoll90Real):
     return state.replace(
         data=data, obs=obs, reward=reward_val, done=done, metrics=metrics, info=info
     )
+
+
+
+def domain_randomize_zerocam(model: mjx.Model, rng: jax.Array):
+  scene = CubeRoll90ZeroCam(config_overrides={"impl": model.impl.value}).mj_model
+  return hardware.randomize_model(model, rng, scene)

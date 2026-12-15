@@ -1,0 +1,64 @@
+{
+  "policies": {
+    "turn": "/home/kelga/robotics/logs/AmazingHandCubeTurnUReal-20261215-165413-phase4_brake_capture_5m/checkpoints/000005898240",
+    "yaw": "/home/kelga/robotics/logs/AmazingHandCubeFlipYawReal-20261215-171944-phase4_yaw_capture_6m/checkpoints/000004587520",
+    "roll": "/home/kelga/robotics/logs/AmazingHandCubeRoll90ZeroCam-20261215-171943-phase4_zerocam_15m/checkpoints/000011796480"
+  },
+  "checks": [
+    {
+      "label": "composed_1_seed_101_nominal",
+      "passed": false,
+      "moves": 1,
+      "quarter_turns": 2,
+      "drop": false,
+      "yaw_gap": 0.0
+    },
+    {
+      "label": "composed_1_seed_101_stress",
+      "passed": false,
+      "moves": 1,
+      "quarter_turns": 2,
+      "drop": false,
+      "yaw_gap": 0.0
+    },
+    {
+      "label": "composed_1_seed_102_nominal",
+      "passed": false,
+      "moves": 2,
+      "quarter_turns": 4,
+      "drop": false,
+      "yaw_gap": 0.0
+    },
+    {
+      "label": "composed_1_seed_102_stress",
+      "passed": false,
+      "moves": 2,
+      "quarter_turns": 4,
+      "drop": false,
+      "yaw_gap": 0.0
+    },
+    {
+      "label": "composed_1_seed_103_nominal",
+      "passed": false,
+      "moves": 2,
+      "quarter_turns": 4,
+      "drop": false,
+      "yaw_gap": 0.0
+    },
+    {
+      "label": "composed_1_seed_103_stress",
+      "passed": false,
+      "moves": 2,
+      "quarter_turns": 4,
+      "drop": false,
+      "yaw_gap": 0.0
+    }
+  ],
+  "score": [
+    0,
+    0,
+    10,
+    20,
+    -0.0
+  ]
+}

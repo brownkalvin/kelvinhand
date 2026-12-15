@@ -1,0 +1,44 @@
+[
+  {
+    "env": "AmazingHandCubeRoll90ZeroCam",
+    "seed": 42,
+    "worlds": 128,
+    "steps": 20,
+    "worst_world": 91,
+    "worst_twist_deg": 1.136374831199646,
+    "worst_latency_steps": 2,
+    "worst_start_x": 0.09150427579879761,
+    "worlds_ge_5deg": 0,
+    "slips": 0,
+    "drops": 0,
+    "passed": true
+  },
+  {
+    "env": "AmazingHandCubeRoll90ZeroCam",
+    "seed": 7,
+    "worlds": 128,
+    "steps": 20,
+    "worst_world": 97,
+    "worst_twist_deg": 1.1386747360229492,
+    "worst_latency_steps": 2,
+    "worst_start_x": 0.08591518551111221,
+    "worlds_ge_5deg": 0,
+    "slips": 0,
+    "drops": 0,
+    "passed": true
+  },
+  {
+    "env": "AmazingHandCubeRoll90ZeroCam",
+    "seed": 2026,
+    "worlds": 128,
+    "steps": 20,
+    "worst_world": 83,
+    "worst_twist_deg": 1.1451623439788818,
+    "worst_latency_steps": 1,
+    "worst_start_x": 0.09664960205554962,
+    "worlds_ge_5deg": 0,
+    "slips": 0,
+    "drops": 0,
+    "passed": true
+  }
+]

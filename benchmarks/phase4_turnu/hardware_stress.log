@@ -1,0 +1,18 @@
+000003932160 seed=101 delay=0: pass=False, 4/5 turns, drop=False
+000003932160 seed=102 delay=1: pass=False, 0/5 turns, drop=False
+000003932160 seed=103 delay=2: pass=False, 4/5 turns, drop=False
+000003932160 seed=104 delay=0: pass=False, 0/5 turns, drop=False
+000003932160 seed=105 delay=1: pass=False, 0/5 turns, drop=False
+000003932160 seed=106 delay=2: pass=True, 5/5 turns, drop=False
+000003932160 seed=107 delay=0: pass=False, 1/5 turns, drop=False
+000003932160 seed=108 delay=1: pass=True, 5/5 turns, drop=False
+SUMMARY 000003932160: 2/8 chains, 19/40 turns, 0 drops
+000005898240 seed=101 delay=0: pass=True, 5/5 turns, drop=False
+000005898240 seed=102 delay=1: pass=False, 0/5 turns, drop=False
+000005898240 seed=103 delay=2: pass=False, 2/5 turns, drop=False
+000005898240 seed=104 delay=0: pass=False, 0/5 turns, drop=False
+000005898240 seed=105 delay=1: pass=False, 0/5 turns, drop=False
+000005898240 seed=106 delay=2: pass=False, 0/5 turns, drop=False
+000005898240 seed=107 delay=0: pass=False, 1/5 turns, drop=False
+000005898240 seed=108 delay=1: pass=False, 2/5 turns, drop=False
+SUMMARY 000005898240: 1/8 chains, 10/40 turns, 0 drops

@@ -300,8 +300,9 @@ def main(argv):
       _ENV_NAME.value, config=env_cfg, config_overrides=env_cfg_overrides
   )
   fixed_roll = env_cfg.get("roll90", {}).get("enabled", False)
-  if fixed_roll and ppo_params.action_repeat != 1:
-    raise ValueError("Fixed Roll90 requires one control step per policy action.")
+  phase4 = env_cfg.get("phase4", False)
+  if (fixed_roll or phase4) and ppo_params.action_repeat != 1:
+    raise ValueError("Roll90 and Phase 4 policies require one control step per policy action.")
   if _RUN_EVALS.present:
     ppo_params.run_evals = _RUN_EVALS.value
   if _LOG_TRAINING_METRICS.present:
@@ -395,7 +396,7 @@ def main(argv):
     del training_params["num_eval_envs"]
 
   wrap_env_fn = functools.partial(
-      wrapper.wrap_for_brax_training, full_reset=_FULL_RESET.value or fixed_roll
+      wrapper.wrap_for_brax_training, full_reset=_FULL_RESET.value or fixed_roll or phase4
   )
   train_fn = functools.partial(
       ppo.train,
@@ -433,6 +434,9 @@ def main(argv):
       )
       if "eval/episode_dropped" in metrics:
         message += f" | drops={metrics['eval/episode_dropped']:.2f}"
+      for metric in ("detent_overshoot", "layer_slip"):
+        if f"eval/episode_{metric}" in metrics:
+          message += f" | {metric}={metrics[f'eval/episode_{metric}']:.2f}"
       print(message)
     if _LOG_TRAINING_METRICS.value:
       if "episode/sum_reward" in metrics:

@@ -21,7 +21,9 @@ XY_DZ_RE = re.compile(r"xy=([0-9.]+)\s*mm;\s*dz=([+-]?[0-9.]+)\s*mm")
 
 def categorize_failure(err: str, log_text: str) -> str:
   e = err.lower()
-  if "left its detent" in e or "detent slipped" in e or "passed the intended detent" in e:
+  if "passed the intended detent" in e:
+    return "TurnU detent crossing"
+  if "left its detent" in e or "detent slipped" in e:
     return "Detent slip (>= 45 deg or wrong detent)"
   if "dropped" in e:
     return "Cube drop event"
@@ -36,6 +38,14 @@ def categorize_failure(err: str, log_text: str) -> str:
       return "Roll timeout / off-seat landing (x < 82 mm)"
     return "Roll execution timeout"
   if "yaw timeout" in e:
+    position = re.search(r"cube=\[([0-9.-]+),", e)
+    angle = re.search(r"closest error=([0-9.]+) deg", e)
+    if position:
+      x = float(position[1])
+      if x < 0.064:
+        return "Yaw timeout in rear palm (x < 64 mm)"
+      if x < 0.082 and angle and float(angle[1]) <= 20.0:
+        return "Yaw reached angle tolerance with off-seat finish"
     return "Yaw execution timeout"
   if "traceback" in e or "error" in e:
     return "Runtime error / exception"
@@ -119,11 +129,13 @@ def load_rows(out_dir: Path) -> List[Dict]:
           "log_path": log_path,
           "log_text": log_text,
           "dropped": ("DROPPED" in log_text) or ("1 drops at stop" in summary),
+          "retries": int(r.get("retries") or 0),
       })
   return rows
 
 
-def generate_report(out_dir: Path, title: str) -> Tuple[str, int, int]:
+def generate_report(out_dir: Path, title: str, *, gate_goal: int = 40,
+                    gate_seeds: int = 50) -> Tuple[str, int, int]:
   rows = load_rows(out_dir)
   total = len(rows)
   passed = [r for r in rows if r["status"] == "PASS"]
@@ -141,8 +153,14 @@ def generate_report(out_dir: Path, title: str) -> Tuple[str, int, int]:
   lines.append("## Summary Metrics")
   lines.append(f"- **Total Seeds**: {total}")
   lines.append(f"- **PASS / FAIL**: {len(passed)} PASS / {len(failed)} FAIL ({100.0 * len(passed) / max(1, total):.1f}%)")
-  lines.append(f"- **Exit Gate (>= 80% / >= 40/50)**: {'PASS' if len(passed) * 50 >= 40 * total and len(passed) >= 40 else 'FAIL'}")
+  gate_passed = (
+      sorted(row["seed"] for row in rows) == list(range(1, gate_seeds + 1))
+      and len(passed) >= gate_goal and not drop_seeds
+      and all(row["status"] != "ERROR" and row["retries"] == 0 for row in rows)
+  )
+  lines.append(f"- **Exit Gate (>= {gate_goal}/{gate_seeds})**: {'PASS' if gate_passed else 'FAIL'}")
   lines.append(f"- **Cube Drop Events**: {len(drop_seeds)} (seeds: {drop_seeds or 'None'})")
+  lines.append(f"- **Route Retries**: {sum(row['retries'] for row in rows)}")
   if pass_times:
     lines.append(
         f"- **Sim Time (PASS)**: mean={statistics.mean(pass_times):.2f}s | "
@@ -208,8 +226,11 @@ def main():
   parser = argparse.ArgumentParser()
   parser.add_argument("--out-dir", type=Path, required=True)
   parser.add_argument("--title", type=str, default="Realistic 50-Seed Benchmark Audit")
+  parser.add_argument("--gate-goal", type=int, default=40)
+  parser.add_argument("--gate-seeds", type=int, default=50)
   args = parser.parse_args()
-  report, _, _ = generate_report(args.out_dir, args.title)
+  report, _, _ = generate_report(args.out_dir, args.title,
+                                 gate_goal=args.gate_goal, gate_seeds=args.gate_seeds)
   print(report)
 
 

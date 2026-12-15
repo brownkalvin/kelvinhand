@@ -10,6 +10,7 @@ from mujoco import mjx
 from mujoco_playground._src import mjx_env
 from mujoco_playground._src.manipulation.amazing_hand import amazing_hand_constants as consts
 from mujoco_playground._src.manipulation.amazing_hand import base as amazing_hand_base
+from mujoco_playground._src.manipulation.amazing_hand import hardware
 
 
 def default_config() -> config_dict.ConfigDict:
@@ -49,6 +50,21 @@ def default_config() -> config_dict.ConfigDict:
       naconmax=60 * 1024,
       njmax=300,
   )
+
+
+def real_config() -> config_dict.ConfigDict:
+  cfg = default_config()
+  cfg.phase4 = True
+  cfg.wrist_x_min = 0.084
+  cfg.reset_x_range = [0.080, 0.096]
+  cfg.reset_y_range = [-0.010, 0.010]
+  cfg.reset_z_range = [0.047, 0.055]
+  cfg.brake_requires_seat = False
+  cfg.reward_config.scales.wrist_guard = -40.0
+  cfg.reward_config.scales.wrist_progress = 0.0
+  cfg.reward_config.scales.overshoot = -60.0
+  cfg.reward_config.scales.brake = 5.0
+  return cfg
 
 
 def _find_first_joint(mj_model, substrings: Tuple[str, ...]) -> Optional[int]:
@@ -142,7 +158,16 @@ class CubeTurnU(amazing_hand_base.AmazingHandEnv):
     pos_jitter = jax.random.uniform(
         rng_pos, (3,), minval=jp.array([-0.006, -0.006, -0.003]), maxval=jp.array([0.006, 0.006, 0.005])
     )
-    qpos = qpos.at[self._cube_qpos_adr : self._cube_qpos_adr + 3].set(self._base_cube_pos + pos_jitter)
+    cube_pos = self._base_cube_pos + pos_jitter
+    if "reset_x_range" in self._config:
+      lower = jp.array([self._config.reset_x_range[0], self._config.reset_y_range[0]])
+      upper = jp.array([self._config.reset_x_range[1], self._config.reset_y_range[1]])
+      xy = lower + (pos_jitter[:2] + 0.006) / 0.012 * (upper - lower)
+      cube_pos = cube_pos.at[:2].set(xy)
+      z_min, z_max = self._config.reset_z_range
+      z = z_min + (pos_jitter[2] + 0.003) / 0.008 * (z_max - z_min)
+      cube_pos = cube_pos.at[2].set(z)
+    qpos = qpos.at[self._cube_qpos_adr : self._cube_qpos_adr + 3].set(cube_pos)
     qpos = qpos.at[self._cube_qpos_adr + 3 : self._cube_qpos_adr + 7].set(jp.array([1.0, 0.0, 0.0, 0.0]))
 
     u_init = jax.random.uniform(rng_ang, (), minval=-0.05, maxval=0.05)
@@ -382,10 +407,38 @@ def domain_randomize(model: mjx.Model, rng: jax.Array):
 
 
 class CubeTurnUReal(CubeTurnU):
-  """TurnU with per-substep GAN i4 Leap magnetic detents + unified friction & core frictionloss DR."""
+  """TurnU with hardware variation, palm seating, and detent capture."""
+
+  def __init__(self, config=None, config_overrides=None):
+    super().__init__(real_config() if config is None else config, config_overrides)
+    hardware.configure_nominal(self._mj_model)
+    self._mjx_model = mjx_env.put_model(self._mj_model, impl=self._config.impl)
+
+  def reset(self, rng: jax.Array) -> mjx_env.State:
+    rng, hardware_rng, encoder_rng = jax.random.split(rng, 3)
+    state = super().reset(rng)
+    info = {
+        **state.info,
+        **hardware.reset_info(hardware_rng, state.data.ctrl, state.info["gyro_quat"]),
+        "turn_start_ang": jp.zeros(()),
+        "target_ang": jp.asarray(self._config.turn_step_rad),
+    }
+    info["qpos_hist"] = jp.tile(
+        hardware.noisy_joints(encoder_rng, state.data.qpos[self._hand_qids]),
+        self._config.history_len,
+    )
+    metrics = {
+        **state.metrics,
+        "reward/wrist_guard": jp.zeros(()),
+        "reward/wrist_progress": jp.zeros(()),
+        "reward/brake": jp.zeros(()),
+        "dropped": jp.zeros(()),
+        "detent_overshoot": jp.zeros(()),
+    }
+    return state.replace(info=info, metrics=metrics, obs=self._get_obs(state.data, info, rng))
 
   def step(self, state: mjx_env.State, action: jax.Array) -> mjx_env.State:
-    rng, rng_j, rng_obs = jax.random.split(state.info["rng"], 3)
+    rng, rng_j, rng_obs, gyro_rng = jax.random.split(state.info["rng"], 4)
     step_num = state.info["step"] + 1
 
     delta = action * self._config.action_scale
@@ -395,14 +448,32 @@ class CubeTurnUReal(CubeTurnU):
         + (1.0 - self._config.ema_alpha) * state.info["motor_targets"]
     )
 
+    servo_target, target_buffer = hardware.dequeue(
+        state.info, motor_targets, state.data.ctrl, self.dt
+    )
+    turn_start = state.info["turn_start_ang"]
+    max_angle = turn_start + hardware.TURN_OVERSHOOT_LIMIT_RAD
+
     # Apply GAN i4 Leap magnetic detent torque at every 5 ms physics substep
     k_detent = state.info["k_detent"]
-    def _substep(d, _):
+    def _advance(d):
       theta = d.qpos[self._u_qpos_adr]
       tau_mag = -k_detent * (0.75 * jp.sin(4.0 * theta) + 0.25 * jp.sin(8.0 * theta))
       d = d.replace(qfrc_applied=d.qfrc_applied.at[self._u_dof_adr].set(tau_mag))
-      d = mjx_env.step(self.mjx_model, d, motor_targets, 1)
-      return d, None
+      return mjx_env.step(self.mjx_model, d, servo_target, 1)
+
+    def _substep(d, _):
+      # Warp steps the batch together. Hold the terminal pose and clock for
+      # worlds that crossed the boundary while other worlds finish this scan.
+      stopped = d.qpos[self._u_qpos_adr] >= max_angle
+      stepped = _advance(d)
+      return stepped.replace(
+          qpos=jp.where(stopped, d.qpos, stepped.qpos),
+          qvel=jp.where(stopped, d.qvel, stepped.qvel),
+          time=jp.where(stopped, d.time, stepped.time),
+          site_xpos=jp.where(stopped, d.site_xpos, stepped.site_xpos),
+          actuator_force=jp.where(stopped, d.actuator_force, stepped.actuator_force),
+      ), None
 
     data, _ = jax.lax.scan(_substep, state.data, None, length=self.n_substeps)
 
@@ -414,7 +485,6 @@ class CubeTurnUReal(CubeTurnU):
     u_ang = self._u_angle(data)
     u_vel = data.qvel[self._u_dof_adr]
     turn_step = float(self._config.turn_step_rad)
-    turn_start = state.info["turn_start_ang"]
     target_ang = state.info["target_ang"]
 
     prog = jp.clip((u_ang - turn_start) / turn_step, 0.0, 1.0)
@@ -424,11 +494,23 @@ class CubeTurnUReal(CubeTurnU):
 
     in_window = jp.abs(u_ang - target_ang) <= self._config.snap_tol_rad
     is_slow = jp.abs(u_vel) <= self._config.settle_vel_rad
-    settling = in_window & is_slow
+    palm_dist = jp.linalg.norm(cube_pos - palm_pos)
+    dropped = (cube_pos[2] < -0.02) | (palm_dist > 0.15) | ~jp.all(jp.isfinite(data.qpos))
+    detent_overshoot = u_ang >= max_angle
+    done = (dropped | detent_overshoot).astype(jp.float32)
+    seated = cube_pos[0] >= float(self._config.wrist_x_min) - 0.002
+    settling = in_window & is_slow & seated & ~dropped & ~detent_overshoot
     settle_steps = jp.where(settling, state.info["settle_steps"] + 1, jp.array(0, dtype=jp.int32))
     completed = settle_steps >= int(self._config.settle_steps_req)
 
-    overshoot = jp.maximum(u_ang - (target_ang + self._config.snap_tol_rad), 0.0)
+    relative_angle = u_ang - turn_start
+    overshoot = jp.square(jp.maximum(relative_angle - 1.71, 0.0))
+    brake = (relative_angle >= 1.466) & (relative_angle <= 1.675)
+    if self._config.brake_requires_seat:
+      brake &= seated
+    wrist_deficit = jp.maximum(float(self._config.wrist_x_min) - cube_pos[0], 0.0)
+    prev_x = state.data.qpos[self._cube_qpos_adr]
+    wrist_progress = jp.maximum(float(self._config.wrist_x_min) - prev_x, 0.0) - wrist_deficit
 
     next_start = jp.where(completed, target_ang, turn_start)
     next_target = jp.where(completed, target_ang + turn_step, target_ang)
@@ -436,16 +518,15 @@ class CubeTurnUReal(CubeTurnU):
     next_settle = jp.where(completed, jp.array(0, dtype=jp.int32), settle_steps)
     next_turn_step = jp.where(completed, jp.array(0, dtype=jp.int32), state.info["turn_step"] + 1)
 
-    palm_dist = jp.linalg.norm(cube_pos - palm_pos)
-    dropped = (cube_pos[2] < -0.02) | (palm_dist > 0.15) | jp.any(jp.isnan(data.qpos))
-    done = dropped.astype(jp.float32)
-
     scales = self._config.reward_config.scales
     r_terms = {
         "hwm_progress": hwm_delta,
         "settle_hold": settling.astype(jp.float32),
         "completion": completed.astype(jp.float32),
         "overshoot": overshoot,
+        "brake": brake * jp.exp(-jp.square(u_vel) / 1.5),
+        "wrist_guard": wrist_deficit,
+        "wrist_progress": wrist_progress,
         "base_angvel": jp.sum(jp.square(cube_angvel)),
         "action_rate": jp.sum(jp.square(action - state.info["last_act"])),
         "torques": jp.sum(jp.square(data.actuator_force)),
@@ -455,13 +536,8 @@ class CubeTurnUReal(CubeTurnU):
     reward = jp.clip(sum(scaled.values()), -50.0, 150.0)
 
     live_quat = data.qpos[self._cube_qpos_adr + 3 : self._cube_qpos_adr + 7]
-    gyro_quat = jp.where((step_num % 2) == 0, live_quat, state.info["gyro_quat"])
-
-    lvl = self._config.obs_noise.level
-    sc = self._config.obs_noise.scales
-    noisy_qpos = hand_qpos + lvl * sc.joint_pos * jax.random.uniform(
-        rng_j, (consts.NU,), minval=-1.0, maxval=1.0
-    )
+    gyro_quat = hardware.update_gyro(gyro_rng, state.info, live_quat, step_num, self.dt)
+    noisy_qpos = hardware.noisy_joints(rng_j, hand_qpos)
     qpos_hist = jp.concatenate([noisy_qpos, state.info["qpos_hist"][:-consts.NU]])
     act_hist = jp.concatenate([action, state.info["act_hist"][:-consts.NU]])
 
@@ -478,6 +554,7 @@ class CubeTurnUReal(CubeTurnU):
         "gyro_quat": gyro_quat,
         "last_act": action,
         "motor_targets": motor_targets,
+        "target_buffer": target_buffer,
         "qpos_hist": qpos_hist,
         "act_hist": act_hist,
         "successes": new_successes,
@@ -491,6 +568,8 @@ class CubeTurnUReal(CubeTurnU):
     metrics["u_angle_deg"] = u_ang * (180.0 / 3.14159265)
     metrics["max_prog"] = new_max
     metrics["successes"] = new_successes
+    metrics["dropped"] = dropped.astype(jp.float32)
+    metrics["detent_overshoot"] = detent_overshoot.astype(jp.float32)
 
     return state.replace(
         data=data, obs=obs, reward=reward, done=done, metrics=metrics, info=new_info
@@ -498,46 +577,5 @@ class CubeTurnUReal(CubeTurnU):
 
 
 def domain_randomize_real(model: mjx.Model, rng: jax.Array):
-  mj_model = CubeTurnUReal().mj_model
-  cube_bid = mj_model.body("cube").id
-  layer_bid = mj_model.body("cube_layer").id
-  cube_gid = mj_model.geom("cube").id
-  layer_gid = mj_model.geom("cube_layer_geom").id
-  hinge_dof = int(mj_model.jnt_dofadr[mj_model.joint("layer_hinge").id])
-
-  @jax.vmap
-  def rand(rng):
-    k1, k2, k3, k4 = jax.random.split(rng, 4)
-    mass_scale = jax.random.uniform(k1, (), minval=0.85, maxval=1.15)
-    body_mass = model.body_mass.at[cube_bid].multiply(mass_scale)
-    body_mass = body_mass.at[layer_bid].multiply(mass_scale)
-
-    fric_val = jax.random.uniform(k2, (), minval=0.25, maxval=0.50)
-    geom_friction = model.geom_friction.at[cube_gid, 0].set(fric_val)
-    geom_friction = geom_friction.at[layer_gid, 0].set(fric_val)
-
-    floss_val = jax.random.uniform(k3, (), minval=0.0005, maxval=0.0020)
-    dof_frictionloss = model.dof_frictionloss.at[hinge_dof].set(floss_val)
-
-    kp_scale = jax.random.uniform(k4, (consts.NU,), minval=0.85, maxval=1.15)
-    actuator_gainprm = model.actuator_gainprm.at[:, 0].multiply(kp_scale)
-    actuator_biasprm = model.actuator_biasprm.at[:, 1].multiply(kp_scale)
-    return body_mass, geom_friction, dof_frictionloss, actuator_gainprm, actuator_biasprm
-
-  body_mass, geom_friction, dof_frictionloss, gainprm, biasprm = rand(rng)
-  in_axes = jax.tree_util.tree_map(lambda x: None, model)
-  in_axes = in_axes.tree_replace({
-      "body_mass": 0,
-      "geom_friction": 0,
-      "dof_frictionloss": 0,
-      "actuator_gainprm": 0,
-      "actuator_biasprm": 0,
-  })
-  model = model.tree_replace({
-      "body_mass": body_mass,
-      "geom_friction": geom_friction,
-      "dof_frictionloss": dof_frictionloss,
-      "actuator_gainprm": gainprm,
-      "actuator_biasprm": biasprm,
-  })
-  return model, in_axes
+  scene = CubeTurnUReal(config_overrides={"impl": model.impl.value}).mj_model
+  return hardware.randomize_model(model, rng, scene)

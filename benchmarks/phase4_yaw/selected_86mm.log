@@ -1,0 +1,11 @@
+Scramble (3): U' R F'
+Kociemba (3): F R' U
+Physics: one split cube, free layer hinge, k_detent=0.006000 N*m, control delay=0 steps, servo limits=on, continuous execution
+Loading roll policy: /home/kelga/robotics/logs/AmazingHandCubeRoll90ZeroCam-20261215-171943-phase4_zerocam_15m/checkpoints/000011796480
+  Roll obs=54
+Loading yaw policy: /home/kelga/robotics/logs/AmazingHandCubeFlipYawReal-20261215-171944-phase4_yaw_capture_6m/checkpoints/000004587520
+Loading TurnU policy: /home/kelga/robotics/logs/AmazingHandCubeTurnUReal-20261215-165413-phase4_brake_capture_5m/checkpoints/000005898240
+  TurnU obs=54
+Primitive 1/3 yaw: start x=0.0860 m
+  [Move 1 yaw] YAW TIMEOUT (closest error=15.0 deg, peak layer twist=23.5 deg, cube=[0.0746, 0.0098, 0.0286] m, hinge=+0.0 deg)
+Primitive chain FAIL at yaw, drops=0

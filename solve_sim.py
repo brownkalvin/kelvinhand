@@ -2,8 +2,12 @@
 
 import argparse
 from collections import deque
+from contextlib import redirect_stdout
+import csv
+from functools import lru_cache
 from itertools import product
 from pathlib import Path
+import traceback
 import tempfile
 from typing import Dict, List, Tuple
 
@@ -19,6 +23,7 @@ from brax.training.agents.ppo import checkpoint as ppo_ckpt
 from brax.training.agents.ppo import networks as ppo_networks
 
 from mujoco_playground._src.manipulation.amazing_hand import amazing_hand_constants as consts
+from mujoco_playground._src.manipulation.amazing_hand import hardware
 
 # Standard right-handed Rubik's Cube frame: U=+Z, R=+Y, F=+X, D=-Z, L=-Y, B=-X
 FACE_NORMALS: Dict[str, Tuple[int, int, int]] = {
@@ -72,16 +77,26 @@ RX_CW_90 = np.array([[1, 0, 0], [0, 0, -1], [0, 1, 0]], dtype=np.int32)
 RZ_CCW_90 = np.array([[0, -1, 0], [1, 0, 0], [0, 0, 1]], dtype=np.int32)
 ORIENTATION_ACTIONS = {"roll": RX_CW_90, "yaw": RZ_CCW_90}
 ROOT = Path(__file__).resolve().parent
-ROLL_RUN = ROOT / "logs/AmazingHandCubeReorient-20261214-141830-reorient-roll90-warmstart.hA5lOZs7"
-ROLL_REAL_CKPT = ROOT / "logs/AmazingHandCubeRoll90Real-20261215-095112-roll90Real_palmseat_25m/checkpoints/000013107200"
-YAW_RUN = ROOT / "logs/AmazingHandCubeFlipYaw-20261214-112124-flipYaw_s1_25m"
-YAW_REAL_CKPT = ROOT / "logs/AmazingHandCubeFlipYawReal-20261214-184803-flipYawReal_dr_finetune_25m/checkpoints/000026214400"
-TURNU_REAL_CKPT = ROOT / "logs/AmazingHandCubeTurnUReal-20261214-182726-turnUReal_dr_finetune_25m/checkpoints/000026214400"
+CKPT_ROOT = ROOT / "checkpoints"
+if not CKPT_ROOT.is_dir():
+  CKPT_ROOT = ROOT / "kelvinhand/checkpoints"
+REFERENCE_LOGS = ROOT / "logs"
+if not REFERENCE_LOGS.is_dir() and (ROOT.parent / "logs").is_dir():
+  REFERENCE_LOGS = ROOT.parent / "logs"
+ROLL_RUN = REFERENCE_LOGS / "AmazingHandCubeReorient-20261214-141830-reorient-roll90-warmstart.hA5lOZs7"
+ROLL_REAL_CKPT = REFERENCE_LOGS / "AmazingHandCubeRoll90Real-20261215-095112-roll90Real_palmseat_25m/checkpoints/000013107200"
+ROLL_ZEROCAM_CKPT = REFERENCE_LOGS / "AmazingHandCubeRoll90ZeroCam-20261215-160143-roll90ZeroCam_turnseat_dr_10m/checkpoints/000007864320"
+if not ROLL_ZEROCAM_CKPT.is_dir():
+  ROLL_ZEROCAM_CKPT = CKPT_ROOT / "roll90ZeroCam_turnseat_7m/000007864320"
+YAW_RUN = REFERENCE_LOGS / "AmazingHandCubeFlipYaw-20261214-112124-flipYaw_s1_25m"
+YAW_REAL_CKPT = REFERENCE_LOGS / "AmazingHandCubeFlipYawReal-20261214-184803-flipYawReal_dr_finetune_25m/checkpoints/000026214400"
+TURNU_REAL_CKPT = REFERENCE_LOGS / "AmazingHandCubeTurnUReal-20261214-182726-turnUReal_dr_finetune_25m/checkpoints/000026214400"
 QUARTER_TURN = np.pi / 2.0
 DETENT_BOUNDARY = QUARTER_TURN / 2.0
 DETENT_SETTLE_ANGLE = 0.045
 DETENT_SETTLE_SPEED = 0.35
 ROLL_SETTLE_MIN_X = 0.082  # Roll90Real's wrist_x_min minus its 2 mm settle allowance.
+YAW_ROLL_HANDOFF_MIN_X = 0.068  # Allow Yaw->Roll handoff; Roll walks cube forward to >= 84 mm.
 ROLL_SETTLE_MIN_Y = -0.0015
 ROLL_SETTLE_MAX_Y_OFFSET = 0.005
 ROLL_SETTLE_MAX_Z = 0.034
@@ -324,6 +339,7 @@ def resolve_ckpt(folder: Path) -> Path:
   return subs[-1]
 
 
+@lru_cache(maxsize=16)
 def load_brax_policy(ckpt_path: Path):
   params = ppo_ckpt.load(ckpt_path.as_posix())
   state_dim = int(params[0].mean["state"].shape[0])
@@ -387,10 +403,96 @@ def write_rollout(model, sticker_ids, trace, out: Path) -> int:
   return frame_count
 
 
-def main():
+def switch(value: str) -> bool:
+  if value.lower() in ("true", "on", "1"):
+    return True
+  if value.lower() in ("false", "off", "0"):
+    return False
+  raise argparse.ArgumentTypeError("Expected on/off or true/false")
+
+
+def seed_range(value: str) -> tuple[int, ...]:
+  try:
+    first, last = map(int, value.split("-"))
+  except ValueError as exc:
+    raise argparse.ArgumentTypeError("Expected an inclusive range such as 1-50") from exc
+  if not 0 <= first <= last:
+    raise argparse.ArgumentTypeError("Seed range must be nonnegative and ascending")
+  return tuple(range(first, last + 1))
+
+
+def run_benchmark(argv, args):
+  from audit_benchmark import generate_report
+
+  out = args.output_dir
+  out.mkdir(parents=True, exist_ok=True)
+  summary = out / "summary.csv"
+  rows = []
+  # Refuse to replace old benchmark evidence, including after an interrupted run.
+  with summary.open("x", newline="") as stream:
+    fields = (
+        "seed", "status", "sim_time", "peak_twist_deg", "summary", "last_error",
+        "drops", "retries", "action_delay_steps", "physics_dr_seed",
+    )
+    writer = csv.DictWriter(stream, fieldnames=fields, lineterminator="\n")
+    writer.writeheader()
+    stream.flush()
+    for seed in args.benchmark_seeds:
+      row = dict(seed=seed, status="ERROR", sim_time="", peak_twist_deg="", summary="",
+                 last_error="", drops="", retries="", action_delay_steps=args.action_delay_steps,
+                 physics_dr_seed=(args.physics_dr_seed + seed if args.physics_dr_seed is not None
+                                  else seed if args.randomize_physics else ""))
+      with (out / f"seed_{seed}.log").open("x", buffering=1) as log, redirect_stdout(log):
+        try:
+          main(argv, case=row)
+        except Exception as exc:
+          row["last_error"] = str(exc)
+          traceback.print_exc(file=log)
+      if row["status"] == "FAIL":
+        for line in reversed((out / f"seed_{seed}.log").read_text().splitlines()):
+          if "[Move " in line:
+            row["last_error"] = line.strip()
+            break
+      writer.writerow(row)
+      stream.flush()
+      rows.append(row)
+      print(f"Seed {seed}: {row['status']} | {row['summary'] or row['last_error']}", flush=True)
+  expected = 100 if args.randomize_physics or args.physics_dr_seed is not None else 50
+  goal = 85 if expected == 100 else 40
+  _, passed, total = generate_report(
+      out, "Phase 4 hardware fidelity" if expected == 100 else "Phase 3b zero-camera",
+      gate_goal=goal, gate_seeds=expected,
+  )
+  return (args.benchmark_seeds == tuple(range(1, expected + 1))
+          and passed >= goal and total == expected
+          and all(row["drops"] == 0 and row["retries"] == 0 for row in rows))
+
+
+def main(argv=None, *, case=None):
   parser = argparse.ArgumentParser()
   parser.add_argument("--scramble", type=str, default="U' R F'", help="Space-separated scramble moves")
-  parser.add_argument("--random_moves", type=int, default=0, help="If >0, generate a random N-move scramble")
+  parser.add_argument("--random_moves", "--scramble-moves", type=int, default=None,
+                      help="Generate a random N-move scramble (default 20 for benchmarks)")
+  parser.add_argument("--benchmark-seeds", type=seed_range, help="Inclusive seed range, e.g. 1-50")
+  parser.add_argument("--output-dir", type=Path, help="Directory for benchmark logs and report")
+  parser.add_argument("--action-delay-steps", type=int, choices=range(hardware.QUEUE_DEPTH), default=0)
+  parser.add_argument("--physics-dr-seed", type=int, help="Seed for hardware physics sampling")
+  parser.add_argument("--randomize-physics", nargs="?", const=True, default=False, type=switch,
+                      help="Randomize hardware physics with a distinct sample for every solve seed")
+  parser.add_argument("--phase4-sensors", action="store_true",
+                      help="Apply the training sensor model to Roll, Yaw, and TurnU")
+  parser.add_argument("--hardware-controls", action="store_true",
+                      help="Apply nominal hardware torque and command slew limits")
+  parser.add_argument("--initial-cube-x", type=float, help="Manual cube start x in meters for recovery checks")
+  parser.add_argument("--initial-cube-z", type=float, help="Manual cube start z in meters for recovery checks")
+  parser.add_argument("--test-yaw", action="store_true",
+                      help="Run one Yaw primitive and require it to finish seated")
+  parser.add_argument("--test-turn-chain", type=int, choices=(1, 2, 3), nargs="+",
+                      help="Check TurnU groups consecutively without resetting the physics")
+  parser.add_argument("--test-chain", choices=("yaw", "roll", "u", "u2", "u3"), nargs="+",
+                      help="Check a sequence such as yaw u roll without resetting the physics")
+  parser.add_argument("--turn-final-min-x", type=float,
+                      help="Require this x position after every completed TurnU quarter turn")
   parser.add_argument("--seed", type=int, default=42)
   parser.add_argument("--initial-orientation", type=int, choices=range(len(CUBE_ROTS)), default=0,
                       help="Initial whole-cube orientation index, with 0 as the identity")
@@ -428,7 +530,8 @@ def main():
   parser.add_argument("--flip_tol_deg", type=float, default=20.0, help="Roll/yaw settling tolerance (deg)")
   parser.add_argument("--max_flip_steps", type=int, default=320, help="Max 20Hz steps per flip (16s)")
   parser.add_argument("--max_turn_steps", type=int, default=200, help="Max 20Hz steps per +90 turn (10s)")
-  parser.add_argument("--demo-physics", action="store_true", help="Reproduce the archived solver with per-skill physics")
+  parser.add_argument("--demo-physics", nargs="?", const=True, default=False, type=switch,
+                      help="Reproduce the archived solver with per-skill physics")
   parser.add_argument("--route-retries", type=int, default=0, help="Snapshot-based route retries for --demo-physics")
   parser.add_argument("--prefer-reorientation", choices=ORIENTATION_ACTIONS,
                       help="Preferred skill when there are equally short routes")
@@ -441,7 +544,36 @@ def main():
                       help="BLE smart-cube gyro update frequency in Hz (default 10 Hz)")
   parser.add_argument("--gyro-noise-deg", type=float, default=0.0,
                       help="Simulated BLE gyro 3D angular noise std in deg (plus slow yaw drift when > 0)")
-  args = parser.parse_args()
+  args = parser.parse_args(argv)
+  hardware_physics = args.physics_dr_seed is not None or args.randomize_physics
+  if args.physics_dr_seed is not None and args.physics_dr_seed < 0:
+    parser.error("--physics-dr-seed must be nonnegative")
+  if args.random_moves is not None and args.random_moves < 0:
+    parser.error("--scramble-moves must be nonnegative")
+  if ((args.benchmark_seeds or hardware_physics or args.action_delay_steps or args.hardware_controls)
+      and (args.demo_physics or args.route_retries != 0)):
+    parser.error("Benchmarks and hardware evaluations require realistic physics and zero retries")
+  primitive_check = any((args.test_yaw, args.test_turn_chain, args.test_chain))
+  if sum(map(bool, (args.test_yaw, args.test_turn_chain, args.test_chain))) > 1:
+    parser.error("Select a single primitive check")
+  if args.benchmark_seeds and (primitive_check
+                               or args.initial_cube_x is not None or args.initial_cube_z is not None):
+    parser.error("Manual primitive checks cannot be used in a benchmark")
+  if args.benchmark_seeds and args.output_dir is None:
+    parser.error("--benchmark-seeds requires --output-dir")
+  if args.benchmark_seeds and case is None:
+    return run_benchmark(argv, args)
+  if case is not None:
+    args.seed = case["seed"]
+    args.no_video = True
+    args.physics_dr_seed = case["physics_dr_seed"] if hardware_physics else None
+  if args.random_moves is None:
+    args.random_moves = 20 if args.benchmark_seeds else 0
+  hardware_sensors = args.phase4_sensors or hardware_physics or args.benchmark_seeds is not None
+  use_hardware_controls = (
+      hardware_physics or args.action_delay_steps > 0 or args.hardware_controls
+      or args.benchmark_seeds is not None
+  )
   # Preserve the grip left by the previous skill for the realistic handoff.
   if args.turn_seat_xy_mm is None:
     args.turn_seat_xy_mm = 12.0 if args.demo_physics else 16.0
@@ -548,14 +680,12 @@ def main():
     m = spec.compile()
   else:
     m = mujoco.MjModel.from_xml_path(xml_path.as_posix())
-    print(f"Physics: one split cube, free layer hinge, k_detent={args.k_detent:.3f} N*m, continuous execution")
+
   m.opt.ccd_iterations = 10
   d = mujoco.MjData(m)
   gmap = build_sticker_geom_map(m)
   mujoco.mj_resetDataKeyframe(m, d, 0)
   sync_mujoco_stickers(m, gmap, cube)
-  mujoco.mj_forward(m, d)
-
   hand_qids = np.array([m.jnt_qposadr[m.joint(n).id] for n in consts.JOINT_NAMES])
   c_jid = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, "cube_freejoint")
   c_qadr, c_dadr = int(m.jnt_qposadr[c_jid]), int(m.jnt_dofadr[c_jid])
@@ -567,6 +697,31 @@ def main():
     m.dof_frictionloss[u_dadr] = 0.001
     m.opt.iterations = 20
     m.opt.ls_iterations = 20
+  if use_hardware_controls:
+    hardware.configure_nominal(m)
+  if hardware_physics:
+    dr_seed = args.seed if args.physics_dr_seed is None else args.physics_dr_seed
+    args.k_detent = hardware.randomize_cpu(m, np.random.default_rng(dr_seed))
+    mujoco.mj_setConst(m, d)
+    mujoco.mj_resetDataKeyframe(m, d, 0)
+    print(f"Hardware DR seed={dr_seed}, friction={m.geom('cube').friction[0]:.4f}, "
+          f"mass={m.body_mass[m.body('cube').id] + m.body_mass[m.body('cube_layer').id]:.4f} kg")
+  if args.initial_cube_x is not None:
+    d.qpos[c_qadr] = args.initial_cube_x
+  if args.initial_cube_z is not None:
+    d.qpos[c_qadr + 2] = args.initial_cube_z
+  mujoco.mj_forward(m, d)
+  if not args.demo_physics:
+    print(f"Physics: one split cube, free layer hinge, k_detent={args.k_detent:.6f} N*m, "
+          f"control delay={args.action_delay_steps} steps, "
+          f"servo limits={'on' if use_hardware_controls else 'legacy'}, continuous execution")
+    if use_hardware_controls:
+      fmin = float(m.actuator_forcerange[:, 0].min())
+      fmax = float(m.actuator_forcerange[:, 1].max())
+      print(f"Servo controls: slew=SCS0009, forcerange=[{fmin:.3f}, {fmax:.3f}] N*m, "
+            f"delay buffer={args.action_delay_steps}")
+  requested_ctrl = d.ctrl.copy() if use_hardware_controls else d.ctrl
+  target_buffer = np.tile(requested_ctrl, (hardware.QUEUE_DEPTH, 1))
   palm_sid = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_SITE, "grasp_site")
   cube_sid = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_SITE, "cube_center")
   roll_pos_adr = int(m.sensor("cube_position").adr[0])
@@ -581,14 +736,18 @@ def main():
     default_contype = m.geom_contype.copy()
     default_conaffinity = m.geom_conaffinity.copy()
 
-  roll_default = ROLL_RUN / "checkpoints/000005242880" if args.demo_physics else ROLL_REAL_CKPT
+  roll_default = ROLL_RUN / "checkpoints/000005242880" if args.demo_physics else (
+      ROLL_ZEROCAM_CKPT if ROLL_ZEROCAM_CKPT.is_dir() else ROLL_REAL_CKPT
+  )
   flip_ckpt = resolve_ckpt((args.reorient_ckpt or roll_default).resolve())
   yaw_default = YAW_RUN / "checkpoints/000026214400" if args.demo_physics else YAW_REAL_CKPT
   yaw_ckpt = resolve_ckpt((args.yaw_ckpt or yaw_default).resolve())
-  turn_default = ROOT / "kelvinhand/checkpoints/turnU_dr_292m" if args.demo_physics else TURNU_REAL_CKPT
+  turn_default = CKPT_ROOT / "turnU_dr_292m" if args.demo_physics else TURNU_REAL_CKPT
   turn_ckpt = resolve_ckpt((args.turnu_ckpt or turn_default).resolve())
   print(f"Loading roll policy: {flip_ckpt}")
   flip_fn, flip_sdim, flip_pdim = load_brax_policy(flip_ckpt)
+  if (args.benchmark_seeds or hardware_sensors) and flip_sdim != 54:
+    raise ValueError("Hardware and benchmark evaluation requires a 54-input Roll policy")
   if flip_sdim == 54:
     flip_hlen = 3
     if not args.demo_physics:
@@ -625,11 +784,29 @@ def main():
   sensor_rng = np.random.default_rng(args.seed + 10007)
   gyro_period = max(1, int(round(20.0 / args.gyro_hz)))
   yaw_drift_rad = 0.0
+  yaw_drift_rate = sensor_rng.uniform(-hardware.GYRO_DRIFT_RAD_S, hardware.GYRO_DRIFT_RAD_S) if hardware_sensors else 0.0
+  max_cardinal_twist = 0.0
+  turning_range = (0.0, 0.0)
+
+  def encoder_sample(hand_q):
+    return hand_q + sensor_rng.normal(0.0, hardware.ENCODER_STD_RAD, hand_q.shape) if hardware_sensors else hand_q
+
+  def turn_gyro_sample():
+    quat = d.qpos[c_qadr + 3 : c_qadr + 7]
+    return sample_ble_gyro(quat) if hardware_sensors else quat.copy()
+
 
   def sample_ble_gyro(true_quat: np.ndarray) -> np.ndarray:
     nonlocal yaw_drift_rad
     if args.gyro_noise_deg <= 0.0:
       return true_quat.copy()
+    if hardware_sensors:
+      vector = sensor_rng.normal(0.0, np.deg2rad(args.gyro_noise_deg), size=3)
+      angle = np.linalg.norm(vector)
+      noise = np.array([np.cos(angle / 2), *(np.sin(angle / 2) * vector / max(angle, 1e-12))])
+      half_drift = yaw_drift_rate * d.time / 2
+      drift = np.array([np.cos(half_drift), 0.0, 0.0, np.sin(half_drift)])
+      return quat_mul(drift, quat_mul(noise, true_quat))
     q_norm = np.asarray(true_quat, dtype=np.float64)
     q_norm = q_norm / (np.linalg.norm(q_norm) + 1e-12)
     yaw_drift_rad = float(
@@ -655,7 +832,8 @@ def main():
   def is_dropped() -> bool:
     cpos = d.site_xpos[cube_sid]
     ppos = d.site_xpos[palm_sid]
-    return bool(cpos[2] < -0.02 or np.linalg.norm(cpos - ppos) > 0.16 or np.any(np.isnan(d.qpos)))
+    return bool(dropped or cpos[2] < -0.02 or np.linalg.norm(cpos - ppos) > 0.16
+                or not np.all(np.isfinite(d.qpos)))
 
   def set_contact_mode(mode: str):
     if not args.demo_physics:
@@ -675,23 +853,45 @@ def main():
     mujoco.mj_forward(m, d)
 
   def step_physics(turning: bool = False) -> float:
+    nonlocal max_cardinal_twist, turning_range, dropped
+    if use_hardware_controls:
+      target_buffer[1:] = target_buffer[:-1].copy()
+      target_buffer[0] = requested_ctrl
+      increment = hardware.SERVO_SPEED_RAD_S * 0.05
+      d.ctrl[:] = np.clip(target_buffer[args.action_delay_steps],
+                          d.ctrl - increment, d.ctrl + increment)
+
     def apply_detent():
       angle = float(d.qpos[u_qadr])
       d.qfrc_applied[u_dadr] = -args.k_detent * (
           0.75 * np.sin(4.0 * angle) + 0.25 * np.sin(8.0 * angle)
       )
 
-    peak_twist = abs(float(d.qpos[u_qadr]))
+    min_angle = max_angle = float(d.qpos[u_qadr])
     if args.demo_physics:
       if turning:
         apply_detent()
       mujoco.mj_step(m, d, nstep=10)
     else:
+      expected_time = d.time + 10 * m.opt.timestep
+      palm_pos = d.site_xpos[palm_sid].copy()
       for _ in range(10):
         apply_detent()
         mujoco.mj_step(m, d)
-        peak_twist = max(peak_twist, abs(float(d.qpos[u_qadr])))
+        cube_pos = d.qpos[c_qadr : c_qadr + 3]
+        offset = cube_pos - palm_pos
+        dropped |= bool(cube_pos[2] < -0.02 or offset @ offset > 0.16**2)
+        angle = float(d.qpos[u_qadr])
+        min_angle = min(min_angle, angle)
+        max_angle = max(max_angle, angle)
+      if abs(d.time - expected_time) > 1e-9:
+        raise RuntimeError("MuJoCo simulation clock jumped during a control step")
     mujoco.mj_forward(m, d)
+    peak_twist = max(abs(min_angle), abs(max_angle))
+    if turning:
+      turning_range = (min_angle, max_angle)
+    else:
+      max_cardinal_twist = max(max_cardinal_twist, peak_twist)
     return peak_twist
 
   def reindex_cube_to_identity(rotation: np.ndarray):
@@ -708,7 +908,7 @@ def main():
     d.qvel[c_dadr + 3 : c_dadr + 6] = rotation @ d.qvel[c_dadr + 3 : c_dadr + 6]
     mujoco.mj_forward(m, d)
 
-  def run_reorient(mode: str, move_idx: int, move_str: str) -> bool:
+  def run_reorient(mode: str, move_idx: int, move_str: str, next_skill: str = "turn") -> bool:
     nonlocal key, total_steps, dropped, last_skill
     relax_n = args.yaw_relax_steps if mode == "yaw" else args.roll_relax_steps
     relax_alpha = args.yaw_relax_alpha if mode == "yaw" else 1.0
@@ -722,11 +922,11 @@ def main():
     )
     if relax_n > 0 and relax_alpha > 0.0 and yaw_relax_ok and m.nkey > 0 and (args.demo_physics or total_steps > 0):
       home_ctrl = np.clip(m.key_ctrl[0].copy(), lowers, uppers)
-      start_ctrl = np.clip(d.ctrl.copy(), lowers, uppers)
+      start_ctrl = np.clip(requested_ctrl.copy(), lowers, uppers)
       target_ctrl = (1.0 - relax_alpha) * start_ctrl + relax_alpha * home_ctrl
       for r_i in range(1, relax_n + 1):
         frac = r_i / float(relax_n)
-        d.ctrl[:] = (1.0 - frac) * start_ctrl + frac * target_ctrl
+        requested_ctrl[:] = (1.0 - frac) * start_ctrl + frac * target_ctrl
         peak_twist = step_physics(turning=False)
         total_steps += 1
         capture(
@@ -760,7 +960,7 @@ def main():
     goal_quat = mat_to_quat(rotation)
     cur_quat = d.qpos[c_qadr + 3 : c_qadr + 7].copy()
     hand_q = d.qpos[hand_qids].copy()
-    motor_targets = d.ctrl.copy()
+    motor_targets = requested_ctrl.copy()
     qpos_err_hist = np.zeros(8 * flip_hlen)
     cpos_err_hist = np.zeros(3 * flip_hlen)
     cori_err_hist = np.zeros(6 * flip_hlen)
@@ -774,7 +974,7 @@ def main():
     ).ravel()[3:]
     last_act = np.zeros(8, dtype=np.float32)
     previous_act = last_act
-    qpos_hist = np.tile(hand_q, 3)
+    qpos_hist = np.tile(encoder_sample(hand_q), 3)
     act_hist = np.zeros(24, dtype=np.float64)
     uses_ble_gyro = (mode == "yaw") or (mode == "roll" and flip_sdim == 54)
     gyro_quat = sample_ble_gyro(cur_quat) if uses_ble_gyro else cur_quat
@@ -795,11 +995,11 @@ def main():
       act_np = np.asarray(act, dtype=np.float64)
 
       if mode == "roll":
-        motor_targets = np.clip(d.ctrl + act_np * roll_scale, lowers, uppers)
+        motor_targets = np.clip(requested_ctrl + act_np * roll_scale, lowers, uppers)
       else:
         targets = np.clip(motor_targets + act_np * 0.45, lowers, uppers)
         motor_targets = 0.85 * targets + 0.15 * motor_targets
-      d.ctrl[:] = motor_targets
+      requested_ctrl[:] = motor_targets
       peak_twist = step_physics()
       max_twist = max(max_twist, peak_twist)
       total_steps += 1
@@ -817,7 +1017,7 @@ def main():
       cori_err_hist[:6] = xmat_diff
       # CubeRoll90Real builds the observation before storing this step's action.
       last_act, previous_act = previous_act, act_np
-      qpos_hist = np.concatenate([hand_q, qpos_hist[:-8]])
+      qpos_hist = np.concatenate([encoder_sample(hand_q), qpos_hist[:-8]])
       act_hist = np.concatenate([act_np, act_hist[:-8]])
       if (step + 1) % gyro_period == 0:
         gyro_quat = sample_ble_gyro(cur_quat) if uses_ble_gyro else cur_quat
@@ -848,7 +1048,10 @@ def main():
       layer_aligned = args.demo_physics or (
           twist <= layer_tolerance and abs(d.qvel[u_dadr]) <= DETENT_SETTLE_SPEED
       )
-      if mode != "roll" or args.demo_physics:
+      if mode == "yaw" and (primitive_check or hardware_sensors):
+        yaw_min_x = YAW_ROLL_HANDOFF_MIN_X if next_skill == "roll" else ROLL_SETTLE_MIN_X
+        seated = d.site_xpos[cube_sid][0] >= yaw_min_x
+      elif mode != "roll" or args.demo_physics:
         seated = True
       elif flip_sdim == 54:
         seated = (
@@ -900,14 +1103,14 @@ def main():
         cradle_ctrl[6] = args.turn_thumb_ctrl[0]
         cradle_ctrl[7] = args.turn_thumb_ctrl[1]
         cradle_ctrl = np.clip(cradle_ctrl, lowers, uppers)
-      start_ctrl = np.clip(d.ctrl.copy(), lowers, uppers)
+      start_ctrl = np.clip(requested_ctrl.copy(), lowers, uppers)
       target_ctrl = (1.0 - relax_alpha) * start_ctrl + relax_alpha * cradle_ctrl
       if not args.demo_physics and args.turn_thumb_alpha >= 0.0:
         ta = args.turn_thumb_alpha
         target_ctrl[6:] = (1.0 - ta) * start_ctrl[6:] + ta * cradle_ctrl[6:]
       for r_i in range(1, relax_steps + 1):
         frac = r_i / float(relax_steps)
-        d.ctrl[:] = (1.0 - frac) * start_ctrl + frac * target_ctrl
+        requested_ctrl[:] = (1.0 - frac) * start_ctrl + frac * target_ctrl
         peak_twist = step_physics(turning=False)
         total_steps += 1
         capture(
@@ -931,9 +1134,9 @@ def main():
       )
 
     # Brief pre-turn settle so a cube perched off-center after reorientation settles onto a firmer base.
-    settle_targets = np.clip(0.5 * d.ctrl.copy(), lowers, uppers)
+    settle_targets = np.clip(0.5 * requested_ctrl.copy(), lowers, uppers)
     for _ in range(args.turn_settle_steps):
-      d.ctrl[:] = settle_targets
+      requested_ctrl[:] = settle_targets
       peak_twist = step_physics(turning=False)
       total_steps += 1
       capture(
@@ -968,16 +1171,16 @@ def main():
       return False
 
     hand_q = d.qpos[hand_qids].copy()
-    motor_targets = np.clip(d.ctrl.copy(), lowers, uppers)
-    qpos_hist = np.tile(hand_q, 3)
+    motor_targets = np.clip(requested_ctrl.copy(), lowers, uppers)
+    qpos_hist = np.tile(encoder_sample(hand_q), 3)
     act_hist = np.zeros(24, dtype=np.float64)
-    gyro_quat = d.qpos[c_qadr + 3 : c_qadr + 7].copy()
+    gyro_quat = turn_gyro_sample()
 
     step_num = 0
     for turn_i in range(n_ccw):
       if turn_i > 0 and args.inter_turn_relax_steps > 0 and args.inter_turn_relax_alpha > 0.0 and m.nkey > 0:
         home_ctrl = np.clip(m.key_ctrl[0].copy(), lowers, uppers)
-        start_ctrl = np.clip(d.ctrl.copy(), lowers, uppers)
+        start_ctrl = np.clip(requested_ctrl.copy(), lowers, uppers)
         if args.desat_threshold > 0.0:
           clamped = np.clip(start_ctrl, -args.desat_threshold, args.desat_threshold)
           target_ctrl = (1.0 - args.inter_turn_relax_alpha) * start_ctrl + args.inter_turn_relax_alpha * clamped
@@ -986,15 +1189,15 @@ def main():
         prev_ang = turn_i * QUARTER_TURN
         for r_i in range(1, args.inter_turn_relax_steps + 1):
           frac = r_i / float(args.inter_turn_relax_steps)
-          d.ctrl[:] = (1.0 - frac) * start_ctrl + frac * target_ctrl
+          requested_ctrl[:] = (1.0 - frac) * start_ctrl + frac * target_ctrl
           step_physics(turning=True)
           step_num += 1
           total_steps += 1
           hand_q = d.qpos[hand_qids].copy()
-          qpos_hist = np.concatenate([hand_q, qpos_hist[:-8]])
+          qpos_hist = np.concatenate([encoder_sample(hand_q), qpos_hist[:-8]])
           act_hist = np.concatenate([np.zeros(8, dtype=np.float64), act_hist[:-8]])
-          if step_num % 2 == 0:
-            gyro_quat = d.qpos[c_qadr + 3 : c_qadr + 7].copy()
+          if step_num % (gyro_period if hardware_sensors else 2) == 0:
+            gyro_quat = turn_gyro_sample()
           capture(
               f"Move {move_idx}/{len(move_plan)}: {move_str}  |  Mode: DESATURATE ({turn_i+1}/{n_ccw})",
               f"Desat step: {r_i}/{args.inter_turn_relax_steps}  |  Sim time: {total_steps * 0.05:5.1f}s",
@@ -1007,13 +1210,17 @@ def main():
           if not args.demo_physics and abs(u_ang - prev_ang) >= DETENT_BOUNDARY:
             print(f"  [Move {move_idx} {move_str}] Detent slipped during inter-turn desat: {np.degrees(u_ang):.1f} deg")
             return False
-        motor_targets = np.clip(d.ctrl.copy(), lowers, uppers)
+        motor_targets = np.clip(requested_ctrl.copy(), lowers, uppers)
         if args.inter_turn_reset_hist:
-          qpos_hist = np.tile(hand_q, 3)
+          qpos_hist = np.tile(encoder_sample(hand_q), 3)
           act_hist = np.zeros(24, dtype=np.float64)
-          gyro_quat = d.qpos[c_qadr + 3 : c_qadr + 7].copy()
+          gyro_quat = turn_gyro_sample()
 
       target_ang = (turn_i + 1) * QUARTER_TURN
+      upper_detent_limit = (
+          turn_i * QUARTER_TURN + hardware.TURN_OVERSHOOT_LIMIT_RAD
+          if hardware_sensors else target_ang + 0.5 * QUARTER_TURN
+      )
       settle_steps = 0
       detent_steps = 0
       hold_steps = 0
@@ -1042,7 +1249,7 @@ def main():
           act_np = np.asarray(act, dtype=np.float64)
           mt_new = np.clip(motor_targets + act_np * 0.45, lowers, uppers)
           motor_targets = 0.85 * mt_new + 0.15 * motor_targets
-          d.ctrl[:] = motor_targets
+          requested_ctrl[:] = motor_targets
 
         step_physics(turning=True)
         step_num += 1
@@ -1050,18 +1257,22 @@ def main():
         total_steps += 1
 
         hand_q = d.qpos[hand_qids].copy()
-        qpos_hist = np.concatenate([hand_q, qpos_hist[:-8]])
+        qpos_hist = np.concatenate([encoder_sample(hand_q), qpos_hist[:-8]])
         act_hist = np.concatenate([act_np, act_hist[:-8]])
-        if step_num % 2 == 0:
-          gyro_quat = d.qpos[c_qadr + 3 : c_qadr + 7].copy()
+        if step_num % (gyro_period if hardware_sensors else 2) == 0:
+          gyro_quat = turn_gyro_sample()
 
         u_ang = float(d.qpos[u_qadr])
         u_vel = float(d.qvel[u_dadr])
         in_win = abs(u_ang - target_ang) <= 0.18
         is_slow = abs(u_vel) <= 1.2
-        settle_steps = settle_steps + 1 if (in_win and is_slow) else 0
+        seat_ok = args.turn_final_min_x is None or d.site_xpos[cube_sid][0] >= args.turn_final_min_x
+        settle_steps = settle_steps + 1 if in_win and is_slow and seat_ok else 0
         if final_realistic_turn:
-          layer_at_rest = abs(u_ang - target_ang) <= DETENT_SETTLE_ANGLE and abs(u_vel) <= DETENT_SETTLE_SPEED
+          layer_at_rest = (
+              abs(u_ang - target_ang) <= DETENT_SETTLE_ANGLE
+              and abs(u_vel) <= DETENT_SETTLE_SPEED and seat_ok
+          )
           detent_steps = detent_steps + 1 if layer_at_rest else 0
           if settle_steps >= 6 and not holding_at_detent and hold_cooldown == 0 and hold_steps == 0:
             holding_at_detent = True
@@ -1076,10 +1287,13 @@ def main():
           print(f"  [Move {move_idx} {move_str}] DROPPED during TurnU ({turn_i+1}/{n_ccw})!")
           return False
         if not args.demo_physics and not (
-            target_ang - 1.5 * QUARTER_TURN <= u_ang <= target_ang + 0.5 * QUARTER_TURN
+            target_ang - 1.5 * QUARTER_TURN <= turning_range[0]
+            and turning_range[1] < upper_detent_limit
         ):
+          crossing = (turning_range[1] if turning_range[1] >= upper_detent_limit
+                      else turning_range[0])
           print(f"  [Move {move_idx} {move_str}] Layer passed the intended detent: "
-                f"{np.degrees(u_ang):.1f} deg for target {np.degrees(target_ang):.0f} deg")
+                f"{np.degrees(crossing):.1f} deg for target {np.degrees(target_ang):.0f} deg")
           return False
 
         if (detent_steps if final_realistic_turn else settle_steps) >= 6:
@@ -1153,7 +1367,13 @@ def main():
       elif route:
         print(f"  [Move {index + 1} {move}] Reorientation route: {' '.join(route)}")
       wrist_roll = route == ("roll",) and d.site_xpos[cube_sid][0] < ROLL_SETTLE_MIN_X
-      if not all(run_reorient(action, index + 1, move) for action in route):
+      route_ok = True
+      for r_idx, action in enumerate(route):
+        next_skill = route[r_idx + 1] if r_idx + 1 < len(route) else "turn"
+        if not run_reorient(action, index + 1, move, next_skill=next_skill):
+          route_ok = False
+          break
+      if not route_ok:
         continue
       assert cube.find_face_normal(face_color) == FACE_NORMALS["U"], "Wrong layer at handoff"
       if not run_turn_u(turns, index + 1, move, wrist_roll):
@@ -1168,27 +1388,60 @@ def main():
     return False
 
   set_contact_mode("yaw")
+  if args.test_chain:
+    for index, skill in enumerate(args.test_chain, 1):
+      print(f"Primitive {index}/{len(args.test_chain)} {skill}: start x={d.site_xpos[cube_sid][0]:.4f} m")
+      if skill in ORIENTATION_ACTIONS:
+        raw_next = args.test_chain[index] if index < len(args.test_chain) else "turn"
+        next_skill = raw_next if raw_next in ORIENTATION_ACTIONS else "turn"
+        passed = run_reorient(skill, index, skill, next_skill=next_skill)
+      else:
+        passed = run_turn_u(int(skill[1:] or "1"), index, skill, False)
+      if not passed:
+        print(f"Primitive chain FAIL at {skill}, drops={int(dropped)}")
+        return False
+    print(f"Primitive chain PASS in {total_steps * .05:.2f}s, drops={int(dropped)}")
+    return True
+  if args.test_turn_chain:
+    passed = all(run_turn_u(count, index, f"U x{count}", False)
+                 for index, count in enumerate(args.test_turn_chain, 1))
+    print(f"TurnU chain {'PASS' if passed else 'FAIL'} "
+          f"x={d.site_xpos[cube_sid][0]:.4f} m, drops={int(dropped)}")
+    return passed
+  if args.test_yaw:
+    print(f"Yaw start x={d.site_xpos[cube_sid][0]:.4f} m")
+    passed = run_reorient("yaw", 1, "yaw-recovery")
+    end_x = float(d.site_xpos[cube_sid][0])
+    print(f"Yaw recovery {'PASS' if passed and end_x >= ROLL_SETTLE_MIN_X else 'FAIL'} "
+          f"x={end_x:.4f} m, drops={int(dropped)}")
+    return passed and end_x >= ROLL_SETTLE_MIN_X
   capture(f"Scramble: {' '.join(scramble)}", f"Kociemba plan ({len(move_plan)} moves): {' '.join(raw_solution)}", 24)
   best_trace = trace.copy()
   solved = solve_from(0)
   if solved:
     capture("Cube solved", f"{len(move_plan)} face moves  |  Sim time {total_steps * 0.05:.1f}s  |  0 drops", 40)
-    print(f"\n=== FULL SOLVE SUCCEEDED! ({len(move_plan)} moves in {total_steps * 0.05:.1f}s sim time, 0 drops) ===")
+    summary = f"=== FULL SOLVE SUCCEEDED! ({len(move_plan)} moves in {total_steps * 0.05:.1f}s sim time, 0 drops) ==="
+    print(f"\n{summary}")
     if retries_used:
       print(f"Tested {retries_used} alternate routes during simulated planning.")
     print("Executed reorientation routes:")
     for (move, _, _), route in zip(move_plan, routes_used):
       print(f"  {move}: {' '.join(route) or 'face already up'}")
   else:
-    print(f"\n=== SOLVE INCOMPLETE ({most_moves_completed}/{len(move_plan)} moves verified, "
-          f"{total_steps * 0.05:.2f}s sim time, {int(dropped)} drops at stop, "
-          f"{retries_used} alternate routes tried) ===")
+    summary = (f"=== SOLVE INCOMPLETE ({most_moves_completed}/{len(move_plan)} moves verified, "
+               f"{total_steps * 0.05:.2f}s sim time, {int(dropped)} drops at stop, "
+               f"{retries_used} alternate routes tried) ===")
+    print(f"\n{summary}")
     if args.route_retries:
       trace = best_trace
     if trace:
       pos, colors, _, _, _ = trace[-1]
       trace.append((pos, colors, "Solve incomplete", f"{most_moves_completed}/{len(move_plan)} moves verified", 40))
 
+  if case is not None:
+    case.update(status="PASS" if solved else "FAIL", sim_time=total_steps * 0.05,
+                peak_twist_deg=float(np.degrees(max_cardinal_twist)), summary=summary,
+                drops=int(dropped), retries=retries_used)
   if not args.no_video:
     out = args.out if solved else args.out.with_stem(f"{args.out.stem}_incomplete")
     frame_count = write_rollout(m, sticker_ids, trace, out)

@@ -1,0 +1,16 @@
+Scramble (1): U2
+Kociemba (1): U2
+Physics: one split cube, free layer hinge, k_detent=0.006000 N*m, control delay=0 steps, servo limits=on, continuous execution
+Loading roll policy: /home/kelga/robotics/logs/AmazingHandCubeRoll90ZeroCam-20261215-160143-roll90ZeroCam_turnseat_dr_10m/checkpoints/000007864320
+  Roll obs=54
+Loading yaw policy: /home/kelga/robotics/logs/AmazingHandCubeFlipYawReal-20261214-184803-flipYawReal_dr_finetune_25m/checkpoints/000026214400
+Loading TurnU policy: /home/kelga/robotics/logs/AmazingHandCubeTurnUReal-20261215-165413-phase4_brake_capture_5m/checkpoints/000003932160
+  TurnU obs=54
+  [Move 1 U2] TurnU start: cube=[0.092, 0.002, 0.05] m, rel_mm=[-3.0, 2.0, 5.0], u_ang=+0.0 deg
+    Turn 1/2 settled at 88.5 deg (target 90 deg, cube=[0.085, 0.0058, 0.0286], hand_q=[1.571, 1.569, -1.567, 1.201, -0.095, -1.519, 0.278, -0.132])
+    Turn 2/2 settled at 180.7 deg (target 180 deg, cube=[0.085, 0.0061, 0.0286], hand_q=[1.571, 1.467, -1.571, 0.724, 0.153, -1.377, 0.228, 0.707])
+  [Move 1/1 U2] TURN U x2 OK in 7.05s
+
+=== FULL SOLVE SUCCEEDED! (1 moves in 7.1s sim time, 0 drops) ===
+Executed reorientation routes:
+  U2: face already up

@@ -1,0 +1,6 @@
+Mode hold
+Tick 1: 1 new twists >=28°, worst=70.898°, world=98, delay=2, start_x=0.0785
+Tick 2: 1 new twists >=28°, worst=32.780°, world=58, delay=0, start_x=0.0795
+Mode policy
+Tick 1: 1 new twists >=28°, worst=70.898°, world=98, delay=2, start_x=0.0785
+Tick 2: 1 new twists >=28°, worst=32.729°, world=58, delay=0, start_x=0.0795
