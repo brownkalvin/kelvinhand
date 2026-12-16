@@ -1,0 +1,26 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.10, pytest-9.2.0, pluggy-1.7.0 -- C:\kelvinhand_deploy\win_env\Scripts\python.exe
+cachedir: .pytest_cache
+rootdir: C:\kelvinhand_deploy
+collecting ... collected 12 items
+
+tests/test_gan_i4_client.py::test_frame_alignment_and_rezero PASSED      [  8%]
+tests/test_gan_i4_client.py::test_mock_rate_and_event_queue PASSED       [ 16%]
+tests/test_gan_i4_client.py::test_bcrypt_and_gen4 PASSED                 [ 25%]
+tests/test_gan_i4_client.py::test_solved_facelet_frame PASSED            [ 33%]
+tests/test_hand_driver.py::test_packet PASSED                            [ 41%]
+tests/test_hand_driver.py::test_clamp_slew_and_stop PASSED               [ 50%]
+tests/test_hand_driver.py::test_watchdog PASSED                          [ 58%]
+tests/test_numpy_policy.py::test_policy PASSED                           [ 66%]
+tests/test_supervisor.py::test_bfs_raises_each_face PASSED               [ 75%]
+tests/test_supervisor.py::test_symbolic_move_inverse PASSED              [ 83%]
+tests/test_vision.py::test_homography_correspondences PASSED             [ 91%]
+tests/test_vision.py::test_synthetic_views PASSED                        [100%]
+
+============================== warnings summary ===============================
+win_env\Lib\site-packages\kociemba\__init__.py:21
+  C:\kelvinhand_deploy\win_env\Lib\site-packages\kociemba\__init__.py:21: SlowContextWarning: Native version of the package is not available. We have to fallback to pure-Python implementation of the algorithm, which is usually many times slower. If performance is important to you, check official project page for a native implementation: https://github.com/muodov/kociemba
+    warnings.warn("Native version of the package is not available. "
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================== 12 passed, 1 warning in 2.93s ========================

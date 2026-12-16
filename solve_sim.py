@@ -511,6 +511,8 @@ def main(argv=None, *, case=None):
   parser.add_argument("--k_detent", type=float, default=0.006, help="GAN i4 Leap magnet strength (N*m)")
   parser.add_argument("--roll-action-scale", type=float,
                       help="Override the Roll motor-target increment scale for every handoff")
+  parser.add_argument("--roll-handoff-dir", type=Path,
+                      help="Save pre-policy Roll states following Yaw or TurnU for composed resets")
   parser.add_argument("--turn-seat-xy-mm", type=float, help="Max XY offset (mm) from palm before TurnU; <=0 disables seat gate")
   parser.add_argument("--roll-relax-steps", type=int, help="20Hz steps to ease fingers toward home pose before ROLL")
   parser.add_argument("--yaw-relax-steps", type=int, help="20Hz steps to ease fingers toward home pose before YAW")
@@ -552,6 +554,14 @@ def main(argv=None, *, case=None):
   parser.add_argument("--reorient_ckpt", "--roll_ckpt", type=Path, help="Override the roll checkpoint")
   parser.add_argument("--turnu-roll360-recovery", type=switch, default=False,
                       help="Use one +360 deg (roll x 4) forward-walk recovery inside TurnU when cube drifts rear")
+  parser.add_argument("--sprint9-roll360-guards", type=switch, default=False,
+                      help="Center before route Rolls and rescue rearward Yaw with four Rolls")
+  parser.add_argument("--sprint9-turnu-unstall", type=switch, default=False,
+                      help="Relax toward home once when a TurnU quarter-turn stalls near 45 degrees")
+  parser.add_argument("--sprint10-roll-entry-guards", type=switch, default=False,
+                      help="Pre-Roll rear-palm (<74mm), tightened lateral (>18mm), and mid-Roll lateral (>30mm) rollx4 guards")
+  parser.add_argument("--sprint10-turnu-unstall", type=switch, default=False,
+                      help="High-threshold (90-step) TurnU detent-peak unstall between 35 and 55 degrees")
   parser.add_argument("--swap-3yaw-route", type=switch, default=False,
                       help="Replace only the 4-move yaw yaw yaw roll route with yaw roll roll roll")
   parser.add_argument("--turnu-yaw-reseat", type=switch, default=False,
@@ -958,9 +968,13 @@ def main(argv=None, *, case=None):
     d.qvel[c_dadr + 3 : c_dadr + 6] = rotation @ d.qvel[c_dadr + 3 : c_dadr + 6]
     mujoco.mj_forward(m, d)
 
+  yaw_rescue_move = None
+  roll_lateral_rescue_move = None
+  roll_handoffs = []
+
   def run_reorient(mode: str, move_idx: int, move_str: str, next_skill: str = "turn",
                    *, forward_seat: bool = False, lateral_center: bool = False) -> bool:
-    nonlocal key, total_steps, dropped, last_skill, skill_start_time
+    nonlocal key, total_steps, dropped, last_skill, skill_start_time, yaw_rescue_move, roll_lateral_rescue_move
     yaw_mode = mode in ("yaw", "yaw_neg")
     last_was_yaw = last_skill in ("yaw", "yaw_neg")
     relax_n = args.yaw_relax_steps if yaw_mode else args.roll_relax_steps
@@ -1003,6 +1017,8 @@ def main(argv=None, *, case=None):
     skill_start_time = float(d.time)
     roll_scale = args.roll_action_scale
     if mode == "roll":
+      if args.roll_handoff_dir is not None and last_skill in ("yaw", "yaw_neg", "turn"):
+        roll_handoffs.append((d.qpos.copy(), d.qvel.copy(), requested_ctrl.copy(), last_skill))
       rel_mm = (d.site_xpos[cube_sid] - d.site_xpos[palm_sid]) * 1000.0
       if roll_scale is None:
         # Use smaller increments once the cube is seated below the palm site.
@@ -1097,6 +1113,37 @@ def main(argv=None, *, case=None):
         print(f"  [Move {move_idx} {move_str}] Layer left its detent during {mode}: {np.degrees(peak_twist):.1f} deg")
         return False
 
+      if (args.sprint9_roll360_guards and not args.demo_physics and mode == "yaw"
+          and yaw_rescue_move != move_idx and step >= 35 and d.qpos[c_qadr] < 0.068
+          and quat_to_mat(cur_quat)[2, 2] >= 0.85 and twist < np.deg2rad(20)):
+        yaw_rescue_move = move_idx
+        print(f"  [Move {move_idx} {move_str}] Mid-Yaw rollx4 rescue at x={d.qpos[c_qadr]*1000:.1f} mm")
+        d.qpos[u_qadr] = 0.0
+        d.qvel[u_dadr] = 0.0
+        mujoco.mj_forward(m, d)
+        if not run_four_rolls(move_idx, move_str, "yaw"):
+          return False
+        if d.qpos[c_qadr] < 0.085:
+          print(f"  [Move {move_idx} {move_str}] Mid-Yaw rescue ended short of 85 mm")
+          return False
+        return run_reorient(mode, move_idx, move_str, next_skill,
+                            forward_seat=forward_seat, lateral_center=lateral_center)
+
+      if (args.sprint10_roll_entry_guards and not args.demo_physics and mode == "roll"
+          and roll_lateral_rescue_move != move_idx and step >= 30
+          and abs(float(d.qpos[c_qadr + 1])) > 0.030
+          and twist < np.deg2rad(20)):
+        c_mat = quat_to_mat(cur_quat)
+        rot_cur = nearest_cube_rot(c_mat)
+        if tuple(rot_cur[:, 2]) == FACE_NORMALS["U"] and float(c_mat[2, 2]) >= 0.85:
+          roll_lateral_rescue_move = move_idx
+          print(f"  [Move {move_idx} {move_str}] Mid-Roll rollx4 lateral rescue at y={d.qpos[c_qadr+1]*1000:.1f} mm")
+          reindex_cube_to_identity(rot_cur)
+          if not run_four_rolls(move_idx, move_str, "roll"):
+            return False
+          return run_reorient(mode, move_idx, move_str, next_skill,
+                              forward_seat=forward_seat, lateral_center=lateral_center)
+
       speed = np.linalg.norm(d.qvel[c_dadr + 3 : c_dadr + 6])
       # Give the roll time to settle near the detent center. A seated cube
       # that stays a few degrees off-center can still enter TurnU safely.
@@ -1145,6 +1192,12 @@ def main(argv=None, *, case=None):
           f"cube={d.site_xpos[cube_sid].round(4).tolist()} m, "
           f"hinge={np.degrees(float(d.qpos[u_qadr])):+.1f} deg)")
     return False
+
+  def run_four_rolls(move_idx: int, move_str: str, next_skill: str) -> bool:
+    for roll_i in range(4):
+      if not run_reorient("roll", move_idx, move_str, next_skill="roll" if roll_i < 3 else next_skill):
+        return False
+    return True
 
   def run_turn_u(n_ccw: int, move_idx: int, move_str: str, wrist_roll: bool,
                  _allow_roll360: bool = True) -> bool:
@@ -1374,9 +1427,19 @@ def main(argv=None, *, case=None):
       turn_step = 0
       done_this_turn = False
       final_realistic_turn = not clockwise and not args.demo_physics and turn_i == physical_turns - 1
+      stall_steps = 0
+      relax_steps_left = 0
+      unstall_used = False
+      start_ang = float(d.qpos[u_qadr])
 
       for _ in range(args.max_turn_steps):
-        if hold_steps:
+        if relax_steps_left:
+          act_np = np.zeros_like(motor_targets)
+          relax_steps_left -= 1
+          frac = (4 - relax_steps_left) / 4.0
+          motor_targets = (1.0 - frac) * unstall_start_ctrl + frac * unstall_home_ctrl
+          requested_ctrl[:] = motor_targets
+        elif hold_steps:
           # Hold the previous finger targets while the passive detent settles.
           act_np = np.zeros_like(motor_targets)
           hold_steps -= 1
@@ -1453,6 +1516,27 @@ def main(argv=None, *, case=None):
           done_this_turn = True
           break
 
+        if args.sprint9_turnu_unstall and not args.demo_physics and not unstall_used and m.nkey:
+          stalled = 30.0 <= abs(np.degrees(u_ang - start_ang)) <= 60.0 and abs(u_vel) < 0.15
+          stall_steps = stall_steps + 1 if stalled else 0
+          if stall_steps == 45:
+            unstall_used = True
+            relax_steps_left = 4
+            unstall_start_ctrl = motor_targets.copy()
+            unstall_home_ctrl = np.clip(m.key_ctrl[0], lowers, uppers)
+            act_hist.fill(0.0)
+            print(f"  [Move {move_idx} {move_str}] TurnU detent unstall at {np.degrees(u_ang):.1f} deg")
+        elif args.sprint10_turnu_unstall and not args.demo_physics and not unstall_used and m.nkey:
+          stalled = 35.0 <= abs(np.degrees(u_ang - start_ang)) <= 55.0 and abs(u_vel) < 0.10
+          stall_steps = stall_steps + 1 if stalled else 0
+          if stall_steps == 90:
+            unstall_used = True
+            relax_steps_left = 4
+            unstall_start_ctrl = motor_targets.copy()
+            unstall_home_ctrl = np.clip(m.key_ctrl[0], lowers, uppers)
+            act_hist.fill(0.0)
+            print(f"  [Move {move_idx} {move_str}] TurnU detent unstall (90-step) at {np.degrees(u_ang):.1f} deg")
+
       if not done_this_turn:
         if (args.turnu_roll360_recovery and _allow_roll360 and not args.demo_physics
             and not clockwise and float(d.qpos[c_qadr]) < 0.075
@@ -1509,7 +1593,7 @@ def main(argv=None, *, case=None):
   most_moves_completed = 0
 
   def solve_from(index: int) -> bool:
-    nonlocal key, total_steps, dropped, retries_used, best_trace, most_moves_completed
+    nonlocal key, total_steps, dropped, retries_used, best_trace, most_moves_completed, yaw_rescue_move, roll_lateral_rescue_move
     if index == len(move_plan):
       return cube.is_solved()
 
@@ -1542,6 +1626,10 @@ def main(argv=None, *, case=None):
       executed = []
       centered = False
       yaw_roll360_used = False
+      lateral_roll360_used = False
+      roll_entry_rear_used = False
+      yaw_rescue_move = None
+      roll_lateral_rescue_move = None
       while remaining:
         action = remaining.popleft()
         if limited and action == "roll" and not centered and abs(d.qpos[c_qadr + 1]) > 0.024:
@@ -1555,6 +1643,24 @@ def main(argv=None, *, case=None):
           remaining = deque(plan_reorientation(cube.find_face_normal(face_color),
                                                args.prefer_reorientation, limit_yaw=True))
           continue
+        lat_thresh = 0.018 if args.sprint10_roll_entry_guards else 0.022
+        if ((args.sprint9_roll360_guards or args.sprint10_roll_entry_guards)
+            and not args.demo_physics and action == "roll"
+            and not lateral_roll360_used and abs(d.qpos[c_qadr + 1]) > lat_thresh
+            and quat_to_mat(d.qpos[c_qadr + 3 : c_qadr + 7])[2, 2] >= 0.85):
+          lateral_roll360_used = True
+          print(f"  [Move {index + 1} {move}] Pre-Roll rollx4 centering at y={d.qpos[c_qadr+1]*1000:.1f} mm")
+          if not run_four_rolls(index + 1, move, "roll"):
+            route_ok = False
+            break
+        if (args.sprint10_roll_entry_guards and not args.demo_physics and action == "roll"
+            and not roll_entry_rear_used and float(d.site_xpos[cube_sid][0]) < 0.074
+            and quat_to_mat(d.qpos[c_qadr + 3 : c_qadr + 7])[2, 2] >= 0.85):
+          roll_entry_rear_used = True
+          print(f"  [Move {index + 1} {move}] Pre-Roll rollx4 rear-palm guard at x={d.site_xpos[cube_sid][0]*1000:.1f} mm")
+          if not run_four_rolls(index + 1, move, "roll"):
+            route_ok = False
+            break
         if (args.turnu_roll360_recovery and not args.demo_physics
             and action in ("yaw", "yaw_neg") and not yaw_roll360_used
             and float(d.site_xpos[cube_sid][0]) < 0.074):
@@ -1623,6 +1729,14 @@ def main(argv=None, *, case=None):
   capture(f"Scramble: {' '.join(scramble)}", f"Kociemba plan ({len(move_plan)} moves): {' '.join(raw_solution)}", 24)
   best_trace = trace.copy()
   solved = solve_from(0)
+  if args.roll_handoff_dir is not None and roll_handoffs:
+    qpos, qvel, ctrl, source = map(np.asarray, zip(*roll_handoffs))
+    args.roll_handoff_dir.mkdir(parents=True, exist_ok=True)
+    path = args.roll_handoff_dir / f"seed_{args.seed}.npz"
+    temp_path = path.with_suffix(".tmp.npz")
+    np.savez(temp_path, qpos68=qpos[:, :68], ctrl8=ctrl, pos3=qpos[:, c_qadr:c_qadr+3],
+             cube_quat=qpos[:, c_qadr+3:c_qadr+7], hinge=qpos[:, u_qadr], qvel=qvel, source=source)
+    temp_path.replace(path)
   if solved:
     capture("Cube solved", f"{len(move_plan)} face moves  |  Sim time {total_steps * 0.05:.1f}s  |  0 drops", 40)
     summary = f"=== FULL SOLVE SUCCEEDED! ({len(move_plan)} moves in {total_steps * 0.05:.1f}s sim time, 0 drops) ==="

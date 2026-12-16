@@ -1,0 +1,4 @@
+No module named 'kociemba.ckociembawrapper'
+C:\kelvinhand_deploy\logs\real_solve_20261216_214118_393485.json
+C:\kelvinhand_deploy\win_env\Lib\site-packages\kociemba\__init__.py:21: SlowContextWarning: Native version of the package is not available. We have to fallback to pure-Python implementation of the algorithm, which is usually many times slower. If performance is important to you, check official project page for a native implementation: https://github.com/muodov/kociemba
+  warnings.warn("Native version of the package is not available. "

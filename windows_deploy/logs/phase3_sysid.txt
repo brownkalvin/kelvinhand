@@ -1,0 +1,1 @@
+24 servo step measurements saved to C:\kelvinhand_deploy\logs\sysid_report.json

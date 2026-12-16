@@ -1,0 +1,33 @@
+servo:
+  port: null
+  baud: 1000000
+  ids: [1, 2, 3, 4, 5, 6, 7, 8]
+  zero_ticks: [511, 511, 511, 511, 511, 511, 511, 511]
+  signs: [1, 1, 1, 1, 1, 1, 1, 1]
+  hard_limits_rad: [-1.57, 1.57]
+  home_rad: [0, 0, 0, 0, 0, 0, 0, 0]
+  ticks_per_rad: 195.57
+  max_slew_rad_s: 2.5
+  watchdog_s: 0.150
+  calibrated: false
+gan:
+  address: null
+  name_prefix: GAN
+  frame_quat: [1, 0, 0, 0]
+  max_age_s: 0.300
+camera:
+  index: 0
+  width: 640
+  height: 480
+  fps: 30
+  homography: config/homography.npy
+  exposure: -6
+  white_balance: 4500
+  max_age_s: 0.200
+supervisor:
+  roll360_min_x_mm: 74.0
+  lateral_max_y_mm: 18.0
+  roll_action_scale: 0.375
+  turn_action_scale: 0.45
+  yaw_action_scale: 0.45
+  turn_event_direction: ccw

@@ -1,0 +1,3 @@
+Actor mean 0.0469 ms
+.
+1 passed in 0.47s

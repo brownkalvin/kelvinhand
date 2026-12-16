@@ -1,0 +1,8 @@
+....                                                                     [100%]
+============================== warnings summary ===============================
+tests/test_gan_i4_client.py::test_solved_facelet_frame
+  C:\kelvinhand_deploy\win_env\Lib\site-packages\kociemba\__init__.py:21: SlowContextWarning: Native version of the package is not available. We have to fallback to pure-Python implementation of the algorithm, which is usually many times slower. If performance is important to you, check official project page for a native implementation: https://github.com/muodov/kociemba
+    warnings.warn("Native version of the package is not available. "
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+4 passed, 1 warning in 1.23s

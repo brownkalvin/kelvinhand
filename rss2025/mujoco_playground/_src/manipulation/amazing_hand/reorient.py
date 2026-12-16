@@ -862,15 +862,16 @@ class CubeRoll90ZeroCam(CubeRoll90Real):
     spawn_table_name = self._config.get("spawn_table", "")
     self._spawn_table = None
     self._reset_bank = None
+    self._composed_reset = None
     if spawn_table_name:
       table_path = Path(__file__).parent / spawn_table_name
       if table_path.suffix == ".npz":
-        bank = np.load(table_path)
-        self._reset_bank = (
-            jp.asarray(bank["qpos68"], dtype=jp.float32),
-            jp.asarray(bank["ctrl8"], dtype=jp.float32),
-            jp.asarray(bank["pos3"], dtype=jp.float32),
-        )
+        with np.load(table_path) as bank:
+          self._reset_bank = tuple(jp.asarray(bank[name], dtype=jp.float32)
+                                   for name in ("qpos68", "ctrl8", "pos3"))
+          if "cube_quat" in bank:
+            self._composed_reset = tuple(jp.asarray(bank[name], dtype=jp.float32)
+                                         for name in ("cube_quat", "hinge", "qvel"))
       else:
         self._spawn_table = jp.asarray(np.load(table_path), dtype=jp.float32)
     hardware.configure_nominal(self._mj_model)
@@ -921,6 +922,7 @@ class CubeRoll90ZeroCam(CubeRoll90Real):
     axis = math.normalize(jax.random.normal(ax_rng, (3,)))
     angle = jax.random.uniform(ang_rng, (), minval=-0.12, maxval=0.12)
     start_quat = math.axis_angle_to_quat(axis, angle)
+    qvel = jp.zeros(self.mjx_model.nv)
 
     if self._reset_bank is not None:
       bank_q68, bank_c8, bank_p3 = self._reset_bank
@@ -929,6 +931,9 @@ class CubeRoll90ZeroCam(CubeRoll90Real):
       xy_jitter = jax.random.uniform(py_rng, (2,), minval=-0.0002, maxval=0.0002)
       start_pos = bank_p3[idx].at[:2].add(xy_jitter)
       u_init = jax.random.uniform(u_rng, (), minval=-0.02, maxval=0.02)
+      if self._composed_reset is not None:
+        bank_quat, bank_hinge, bank_vel = self._composed_reset
+        start_quat, u_init, qvel = bank_quat[idx], bank_hinge[idx], bank_vel[idx]
       qpos = (
           self._init_q.at[:68]
           .set(bank_q68[idx])
@@ -974,8 +979,6 @@ class CubeRoll90ZeroCam(CubeRoll90Real):
       qpos = qpos.at[self._cube_qids].set(jp.concatenate([start_pos, start_quat]))
       u_init = jax.random.uniform(u_rng, (), minval=-0.04, maxval=0.04)
       qpos = qpos.at[self._layer_qpos_adr].set(u_init)
-    qvel = jp.zeros(self.mjx_model.nv)
-
     data = mjx_env.make_data(
         self._mj_model,
         qpos=qpos,

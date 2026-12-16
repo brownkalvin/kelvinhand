@@ -1,0 +1,228 @@
+{
+  "mock": true,
+  "results": [
+    {
+      "servo_id": 1,
+      "step_rad": 0.25,
+      "mean_round_trip_ms": 0.14044000417925417,
+      "max_round_trip_ms": 0.2960000419989228,
+      "peak_slew_rad_s": 2.0161378662100367,
+      "final_tracking_error_rad": 0.001789584755897522,
+      "mean_command_tracking_error_rad": 0.04957555055734701
+    },
+    {
+      "servo_id": 1,
+      "step_rad": -0.25,
+      "mean_round_trip_ms": 0.13154999469406903,
+      "max_round_trip_ms": 0.2148000057786703,
+      "peak_slew_rad_s": 2.3907847516798553,
+      "final_tracking_error_rad": 0.004966750741004944,
+      "mean_command_tracking_error_rad": 0.10131310922151897
+    },
+    {
+      "servo_id": 1,
+      "step_rad": 0,
+      "mean_round_trip_ms": 0.11027998989447951,
+      "max_round_trip_ms": 0.14489999739453197,
+      "peak_slew_rad_s": 2.0246353914348276,
+      "final_tracking_error_rad": 0.0009520339081063867,
+      "mean_command_tracking_error_rad": 0.04890052764385473
+    },
+    {
+      "servo_id": 2,
+      "step_rad": 0.25,
+      "mean_round_trip_ms": 0.11647999053820968,
+      "max_round_trip_ms": 0.15699997311457992,
+      "peak_slew_rad_s": 1.6316944155352218,
+      "final_tracking_error_rad": 0.0010468363761901855,
+      "mean_command_tracking_error_rad": 0.05079604990314692
+    },
+    {
+      "servo_id": 2,
+      "step_rad": -0.25,
+      "mean_round_trip_ms": 0.10208999738097191,
+      "max_round_trip_ms": 0.11419999646022916,
+      "peak_slew_rad_s": 2.1556365391561125,
+      "final_tracking_error_rad": 0.0042918771505355835,
+      "mean_command_tracking_error_rad": 0.10365016293653753
+    },
+    {
+      "servo_id": 2,
+      "step_rad": 0,
+      "mean_round_trip_ms": 0.10943999513983727,
+      "max_round_trip_ms": 0.15209999401122332,
+      "peak_slew_rad_s": 1.6596116409667767,
+      "final_tracking_error_rad": 0.0009231436415575445,
+      "mean_command_tracking_error_rad": 0.051859026428428476
+    },
+    {
+      "servo_id": 3,
+      "step_rad": 0.25,
+      "mean_round_trip_ms": 0.10766001651063561,
+      "max_round_trip_ms": 0.1694000093266368,
+      "peak_slew_rad_s": 1.6281872610413317,
+      "final_tracking_error_rad": 0.0009286105632781982,
+      "mean_command_tracking_error_rad": 0.05111329080245923
+    },
+    {
+      "servo_id": 3,
+      "step_rad": -0.25,
+      "mean_round_trip_ms": 0.10120001388713717,
+      "max_round_trip_ms": 0.12400001287460327,
+      "peak_slew_rad_s": 2.09913277279251,
+      "final_tracking_error_rad": 0.005118250846862793,
+      "mean_command_tracking_error_rad": 0.10134752673329786
+    },
+    {
+      "servo_id": 3,
+      "step_rad": 0,
+      "mean_round_trip_ms": 0.140149996150285,
+      "max_round_trip_ms": 0.3421999863348901,
+      "peak_slew_rad_s": 1.7003115346990807,
+      "final_tracking_error_rad": 0.0010731033980846405,
+      "mean_command_tracking_error_rad": 0.05246087432606146
+    },
+    {
+      "servo_id": 4,
+      "step_rad": 0.25,
+      "mean_round_trip_ms": 0.10677999816834927,
+      "max_round_trip_ms": 0.15490001533180475,
+      "peak_slew_rad_s": 1.711269827894606,
+      "final_tracking_error_rad": 0.0008722096681594849,
+      "mean_command_tracking_error_rad": 0.052335097675677386
+    },
+    {
+      "servo_id": 4,
+      "step_rad": -0.25,
+      "mean_round_trip_ms": 0.10630001197569072,
+      "max_round_trip_ms": 0.14950003242120147,
+      "peak_slew_rad_s": 2.620150104452753,
+      "final_tracking_error_rad": 0.004721879959106445,
+      "mean_command_tracking_error_rad": 0.1013907566521084
+    },
+    {
+      "servo_id": 4,
+      "step_rad": 0,
+      "mean_round_trip_ms": 0.1249500026460737,
+      "max_round_trip_ms": 0.1941000227816403,
+      "peak_slew_rad_s": 1.63371639878354,
+      "final_tracking_error_rad": 0.000924996507819742,
+      "mean_command_tracking_error_rad": 0.05050886008539237
+    },
+    {
+      "servo_id": 5,
+      "step_rad": 0.25,
+      "mean_round_trip_ms": 0.10079999919980764,
+      "max_round_trip_ms": 0.1294999965466559,
+      "peak_slew_rad_s": 2.0266733794231215,
+      "final_tracking_error_rad": 0.0009652525186538696,
+      "mean_command_tracking_error_rad": 0.04950353091116995
+    },
+    {
+      "servo_id": 5,
+      "step_rad": -0.25,
+      "mean_round_trip_ms": 0.10419999016448855,
+      "max_round_trip_ms": 0.13480003690347075,
+      "peak_slew_rad_s": 2.1261610909826256,
+      "final_tracking_error_rad": 0.005278170108795166,
+      "mean_command_tracking_error_rad": 0.10260085577319841
+    },
+    {
+      "servo_id": 5,
+      "step_rad": 0,
+      "mean_round_trip_ms": 0.10940000065602362,
+      "max_round_trip_ms": 0.18360000103712082,
+      "peak_slew_rad_s": 1.6024783331681924,
+      "final_tracking_error_rad": 0.0010458395117893815,
+      "mean_command_tracking_error_rad": 0.04987450526095927
+    },
+    {
+      "servo_id": 6,
+      "step_rad": 0.25,
+      "mean_round_trip_ms": 0.12696999474428594,
+      "max_round_trip_ms": 0.26430003345012665,
+      "peak_slew_rad_s": 1.7100319651837768,
+      "final_tracking_error_rad": 0.0008839219808578491,
+      "mean_command_tracking_error_rad": 0.05236908573424444
+    },
+    {
+      "servo_id": 6,
+      "step_rad": -0.25,
+      "mean_round_trip_ms": 0.12862998992204666,
+      "max_round_trip_ms": 0.3257999778725207,
+      "peak_slew_rad_s": 2.596188726953811,
+      "final_tracking_error_rad": 0.004686459898948669,
+      "mean_command_tracking_error_rad": 0.10150512586988043
+    },
+    {
+      "servo_id": 6,
+      "step_rad": 0,
+      "mean_round_trip_ms": 0.1268699998036027,
+      "max_round_trip_ms": 0.18199998885393143,
+      "peak_slew_rad_s": 2.001280005871189,
+      "final_tracking_error_rad": 0.0009503396577201784,
+      "mean_command_tracking_error_rad": 0.04916286604711786
+    },
+    {
+      "servo_id": 7,
+      "step_rad": 0.25,
+      "mean_round_trip_ms": 0.10510000283829868,
+      "max_round_trip_ms": 0.11709996033459902,
+      "peak_slew_rad_s": 1.6042562225425914,
+      "final_tracking_error_rad": 0.00104580819606781,
+      "mean_command_tracking_error_rad": 0.05091583881876431
+    },
+    {
+      "servo_id": 7,
+      "step_rad": -0.25,
+      "mean_round_trip_ms": 0.11780000058934093,
+      "max_round_trip_ms": 0.2256000298075378,
+      "peak_slew_rad_s": 2.611780505483105,
+      "final_tracking_error_rad": 0.004468157887458801,
+      "mean_command_tracking_error_rad": 0.10176234490936623
+    },
+    {
+      "servo_id": 7,
+      "step_rad": 0,
+      "mean_round_trip_ms": 0.11439000372774899,
+      "max_round_trip_ms": 0.19809999503195286,
+      "peak_slew_rad_s": 1.6295166425289898,
+      "final_tracking_error_rad": 0.0009212623117491603,
+      "mean_command_tracking_error_rad": 0.051952414942206815
+    },
+    {
+      "servo_id": 8,
+      "step_rad": 0.25,
+      "mean_round_trip_ms": 0.1140400068834424,
+      "max_round_trip_ms": 0.16170000890269876,
+      "peak_slew_rad_s": 1.636325594270219,
+      "final_tracking_error_rad": 0.0009269416332244873,
+      "mean_command_tracking_error_rad": 0.05122440278646536
+    },
+    {
+      "servo_id": 8,
+      "step_rad": -0.25,
+      "mean_round_trip_ms": 0.1182899868581444,
+      "max_round_trip_ms": 0.1753999968059361,
+      "peak_slew_rad_s": 2.105443853295535,
+      "final_tracking_error_rad": 0.005118250846862793,
+      "mean_command_tracking_error_rad": 0.10134770617587492
+    },
+    {
+      "servo_id": 8,
+      "step_rad": 0,
+      "mean_round_trip_ms": 0.10800999007187784,
+      "max_round_trip_ms": 0.15269999857991934,
+      "peak_slew_rad_s": 1.6223797373384237,
+      "final_tracking_error_rad": 0.0010301575530320406,
+      "mean_command_tracking_error_rad": 0.04999692006385885
+    }
+  ],
+  "reference": {
+    "control_step_ms": 50,
+    "modeled_command_delay_steps": 1,
+    "configured_command_slew_rad_s": 2.5,
+    "torque_friction_detent": "Outside the scope of this servo position test"
+  },
+  "round_trips_within_50_ms": 24
+}

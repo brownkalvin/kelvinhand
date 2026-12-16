@@ -1,0 +1,5 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+windows_deploy/win_env/
+windows_deploy/logs/pip_cache/
