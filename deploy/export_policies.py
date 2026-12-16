@@ -56,7 +56,7 @@ def extract(checkpoint):
 
 def verify(checkpoint, exported):
     policy = NumpyPolicy(exported)
-    observations = np.random.default_rng(74).standard_normal((100, 54), dtype=np.float32)
+    observations = np.random.default_rng(74).standard_normal((200, 54), dtype=np.float32)
     config = json.loads((checkpoint / "ppo_network_config.json").read_text())
     params = brax_checkpoint.load(str(checkpoint))
     preprocess = running_statistics.normalize if config["normalize_observations"] else (
@@ -73,13 +73,13 @@ def verify(checkpoint, exported):
     actual = np.stack([policy(obs) for obs in observations])
     error = float(np.max(np.abs(expected - actual)))
     begin = perf_counter_ns()
-    for _ in range(20):
+    for _ in range(10):
         for obs in observations:
             policy(obs)
     latency = (perf_counter_ns() - begin) / (2000 * 1e6)
     if error >= 1e-5 or latency >= 1.0 or not np.isfinite(error):
         raise RuntimeError(f"{checkpoint}: parity error {error:.6g}, mean CPU latency {latency:.3f} ms")
-    return {"max_abs_diff": error, "mean_cpu_ms": latency, "observations": 100}
+    return {"max_abs_diff": error, "mean_cpu_ms": latency, "observations": 200}
 
 
 def main():

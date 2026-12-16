@@ -1,0 +1,26 @@
+{
+  "roll": {
+    "checkpoint": "/home/kelga/robotics/kelvinhand/checkpoints/roll_phase4_stage3b/000011796480",
+    "artifact": "/home/kelga/robotics/kelvinhand/deploy/models/roll_54d.npz",
+    "sha256": "a18d2ae6a7ac2ac4f7b8add6be70bf3695cc5bf6b12be76f6701be260cd995e2",
+    "max_abs_diff": 1.4603137969970703e-06,
+    "mean_cpu_ms": 0.031806977,
+    "observations": 200
+  },
+  "turn_u": {
+    "checkpoint": "/home/kelga/robotics/kelvinhand/checkpoints/turnU_stage2b_15m/000015728640",
+    "artifact": "/home/kelga/robotics/kelvinhand/deploy/models/turn_u_54d.npz",
+    "sha256": "57579723f24ac1fe6eb1a98324dfbfa57624251a7e98769e9d6710a7151fdad3",
+    "max_abs_diff": 1.1920928955078125e-06,
+    "mean_cpu_ms": 0.029560843,
+    "observations": 200
+  },
+  "yaw": {
+    "checkpoint": "/home/kelga/robotics/kelvinhand/checkpoints/yaw_stage2c_15m/000015728640",
+    "artifact": "/home/kelga/robotics/kelvinhand/deploy/models/yaw_54d.npz",
+    "sha256": "25c7bf97f7466d7de3f115d64a05f90793a39bd298e76e514316ed5035f68d80",
+    "max_abs_diff": 1.6093254089355469e-06,
+    "mean_cpu_ms": 0.030100166,
+    "observations": 200
+  }
+}
