@@ -56,6 +56,7 @@ def main():
   parser.add_argument("--worlds", type=int, default=128)
   parser.add_argument("--seed", type=int, default=42)
   parser.add_argument("--overrides", type=str, default="{}")
+  parser.add_argument("--delayed-only", action="store_true")
   args = parser.parse_args()
   if args.worlds < 1:
     parser.error("--worlds must be positive")
@@ -70,7 +71,14 @@ def main():
       env, episode_length=env._config.episode_length, full_reset=True,
       randomization_fn=functools.partial(registry.get_domain_randomizer(ENV_NAME), rng=model_keys),
   )
-  reset = jax.jit(envs.reset)
+  @jax.jit
+  def reset(keys):
+    state = envs.reset(keys)
+    if args.delayed_only:
+      state.info["latency_steps"] = 1 + jax.random.permutation(
+          jax.random.PRNGKey(44), args.worlds,
+      ) % 2
+    return state
   step = jax.jit(envs.step)
   results = []
   for checkpoint in args.checkpoint:

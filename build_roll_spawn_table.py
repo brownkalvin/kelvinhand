@@ -1,4 +1,4 @@
-"""Precompute kinematically-settled 68-DOF reset banks for Roll90ZeroCam and FlipYawReal."""
+"""Precompute settled 68-DOF reset banks for Roll, Yaw, and TurnU."""
 
 import argparse
 from pathlib import Path
@@ -37,8 +37,12 @@ def build_roll_bank(
     u_init_rad: float = 0.03,
     seed: int = 2026,
     out_path: Path | None = None,
+    *,
+    turn_u: bool = False,
+    turn_min_x: float = 0.080,
 ):
-  env = registry.load("AmazingHandCubeRoll90ZeroCam", config_overrides={"impl": "jax", "spawn_table": ""})
+  env_name = "AmazingHandCubeTurnUReal" if turn_u else "AmazingHandCubeRoll90ZeroCam"
+  env = registry.load(env_name, config_overrides={"impl": "jax", "spawn_table": ""})
   m = env.mj_model
   hardware.configure_nominal(m)
   m.geom_friction[m.geom("cube").id, 0] = 0.55
@@ -107,15 +111,22 @@ def build_roll_bank(
   for attempt in range(max_candidates):
     if len(out_pos) >= target_n:
       break
-    rx = rng.uniform(0.078, 0.098)
-    ry = rng.uniform(-0.012, 0.014)
+    rx = rng.uniform(turn_min_x if turn_u else 0.078, 0.098)
+    ry = rng.uniform(-0.012, 0.012 if turn_u else 0.014)
     if rng.random() < 0.40:
       rz = rng.uniform(0.0295, 0.0330)
     else:
-      rz = rng.uniform(0.0450, 0.0510)
+      rz = rng.uniform(0.0450, 0.0500 if turn_u else 0.0510)
     pos = np.array([rx, ry, rz], dtype=np.float64)
 
     oi = int(rng.integers(0, 16))
+    if turn_u and attempt % 2:
+      if test_candidate(home_q68[oi], home_c8[oi], pos, min_clear=0.002):
+        out_q68.append(home_q68[oi])
+        out_c8.append(home_c8[oi])
+        out_pos.append(pos)
+        n_home += 1
+        continue
     if test_candidate(open_q68[oi], open_c8[oi], pos, min_clear=0.002):
       out_q68.append(open_q68[oi])
       out_c8.append(open_c8[oi])
@@ -127,10 +138,12 @@ def build_roll_bank(
   pos_arr = np.asarray(out_pos, dtype=np.float32)
 
   if out_path is None:
-    out_path = AMAZING_HAND_DIR / "roll90_reset_bank.npz"
+    out_path = AMAZING_HAND_DIR / ("turn_u_reset_bank.npz" if turn_u else "roll90_reset_bank.npz")
+  if not len(pos_arr):
+    raise RuntimeError(f"No valid reset-bank entries for {env_name}")
   np.savez(out_path, qpos68=q68_arr, ctrl8=c8_arr, pos3=pos_arr)
   print(
-      f"Saved Roll90 reset bank: N={len(pos_arr)} (home={n_home}, open={n_open}) to {out_path}"
+      f"Saved {env_name} reset bank: N={len(pos_arr)} (home={n_home}, open={n_open}) to {out_path}"
   )
   if len(pos_arr):
     print(
@@ -184,9 +197,11 @@ def main():
   parser.add_argument("--u-init-rad", type=float, default=0.03)
   parser.add_argument("--seed", type=int, default=2026)
   parser.add_argument("--skip-yaw", action="store_true")
+  parser.add_argument("--turn-u", action="store_true", help="Build only the TurnU bank")
   args = parser.parse_args()
-  build_roll_bank(args.target_n, args.max_candidates, args.max_twist_deg, args.u_init_rad, args.seed)
-  if not args.skip_yaw:
+  build_roll_bank(args.target_n, args.max_candidates, args.max_twist_deg, args.u_init_rad, args.seed,
+                  turn_u=args.turn_u)
+  if not args.skip_yaw and not args.turn_u:
     build_yaw_bank(args.seed + 1)
 
 

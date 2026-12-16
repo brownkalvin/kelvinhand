@@ -41,7 +41,8 @@ def run_hold_test(env_name: str, worlds: int, steps: int, seed: int, overrides: 
   zero_action = jp.zeros((worlds, env.action_size), dtype=jp.float32)
 
   live = np.ones(worlds, dtype=bool)
-  max_twist = np.zeros(worlds, dtype=np.float64)
+  initial_twist = np.rad2deg(np.abs(np.asarray(state.data.qpos[:, hinge_qadr], dtype=np.float64)))
+  max_twist = initial_twist.copy()
   dropped = np.zeros(worlds, dtype=bool)
   slipped = np.zeros(worlds, dtype=bool)
 
@@ -85,6 +86,8 @@ def run_hold_test(env_name: str, worlds: int, steps: int, seed: int, overrides: 
       "steps": steps,
       "worst_world": worst_idx,
       "worst_twist_deg": worst_twist,
+    "worst_initial_twist_deg": float(initial_twist.max()),
+    "latency_counts": np.bincount(latency).tolist(),
       "worst_latency_steps": int(latency[worst_idx]),
       "worst_start_x": float(start_x[worst_idx]),
       "worlds_ge_5deg": n_over_5,
