@@ -1,5 +1,6 @@
 """Reorient task for Pollen Robotics Amazing Hand (56mm cube, palm-up)."""
 
+import os
 from pathlib import Path
 from typing import Any, Dict, Optional, Union
 
@@ -844,6 +845,8 @@ def roll90_zerocam_config() -> config_dict.ConfigDict:
   cfg.reset_ctrl_noise = 0.03
   cfg.spawn_table = "roll90_reset_bank.npz"
   cfg.max_action_delay = 2
+  cfg.rolls_per_episode = 1
+  cfg.hard_physics_prob = 0.0
   return cfg
 
 
@@ -1020,12 +1023,16 @@ class CubeRoll90ZeroCam(CubeRoll90Real):
     )
     pert_velocity = jp.array([pert_lin] * 3 + [pert_ang] * 3)
 
-    detent_k = jax.random.uniform(
+    det_rng, hp_rng, det_hard_rng = jax.random.split(det_rng, 3)
+    detent_uniform = jax.random.uniform(
         det_rng,
         (),
         minval=float(self._config.detent_min),
         maxval=float(self._config.detent_max),
     )
+    detent_hard = jax.random.uniform(det_hard_rng, (), minval=0.003, maxval=0.0055)
+    use_hard = jax.random.bernoulli(hp_rng, float(self._config.get("hard_physics_prob", 0.0)))
+    detent_k = jp.where(use_hard, detent_hard, detent_uniform)
     hand_q = data.qpos[self._hand_qids]
     noisy_q0 = hardware.noisy_joints(q_rng, hand_q)
     h_len = int(self._config.history_len)
@@ -1048,6 +1055,7 @@ class CubeRoll90ZeroCam(CubeRoll90Real):
         "pert_dir": jp.zeros(6, dtype=float),
         "last_pert_step": jp.array([-jp.inf], dtype=float),
         "settle_steps": jp.array(0, dtype=jp.int32),
+        "rolls_done": jp.array(0, dtype=jp.int32),
         "detent_k": detent_k,
         **hardware.reset_info(
             hardware_rng,
@@ -1130,6 +1138,11 @@ class CubeRoll90ZeroCam(CubeRoll90Real):
     )
     info["settle_steps"] = jp.where(settled, info["settle_steps"] + 1, jp.array(0, dtype=jp.int32))
     success = info["settle_steps"] == 2
+    rolls_per_ep = int(self._config.get("rolls_per_episode", 1))
+    rolls_done = jp.where(success, info["rolls_done"] + 1, info["rolls_done"])
+    info["rolls_done"] = rolls_done
+    episode_success = success & (rolls_done >= rolls_per_ep)
+    chain_advance = success & ~episode_success
 
     info["steps_since_last_success"] = jp.where(
         success, jp.array(0, dtype=jp.int32), info["steps_since_last_success"] + 1
@@ -1152,7 +1165,7 @@ class CubeRoll90ZeroCam(CubeRoll90Real):
     }
     reward_val = (sum(rewards.values()) * self.dt).astype(jp.float32)
     reward_val = (reward_val + success.astype(jp.float32) * float(self._config.reward_config.success_reward)).astype(jp.float32)
-    done = (done | success).astype(jp.float32)
+    done = (done | episode_success).astype(jp.float32)
 
     step_num = info["step"] + 1
     info["step"] = step_num
@@ -1167,6 +1180,32 @@ class CubeRoll90ZeroCam(CubeRoll90Real):
     info["gyro_quat"] = hardware.update_gyro(
         gyro_rng, info, self.get_cube_orientation(data), step_num, self.dt
     )
+
+    if rolls_per_ep > 1:
+      goal_quat = self.get_cube_goal_orientation(data)
+      q_cur = data.qpos[self._cube_qids[3:7]]
+      q_resid = math.normalize(math.quat_mul(q_cur, math.quat_inv(goal_quat)))
+      w_cur = data.qvel[self._cube_dof_adr + 3 : self._cube_dof_adr + 6]
+      w_new = math.rotate(w_cur, goal_quat)
+      data = data.replace(
+          qpos=jp.where(chain_advance, data.qpos.at[self._cube_qids[3:7]].set(q_resid), data.qpos),
+          qvel=jp.where(
+              chain_advance,
+              data.qvel.at[self._cube_dof_adr + 3 : self._cube_dof_adr + 6].set(w_new),
+              data.qvel,
+          ),
+      )
+      info["gyro_quat"] = jp.where(
+          chain_advance,
+          math.normalize(math.quat_mul(info["gyro_quat"], math.quat_inv(goal_quat))),
+          info["gyro_quat"],
+      )
+      info["settle_steps"] = jp.where(chain_advance, jp.array(0, dtype=jp.int32), info["settle_steps"])
+      info["peak_twist"] = jp.where(chain_advance, twist, info["peak_twist"])
+      info["act_hist"] = jp.where(chain_advance, jp.zeros_like(info["act_hist"]), info["act_hist"])
+      info["qpos_hist"] = jp.where(
+          chain_advance, jp.tile(noisy_q, int(self._config.history_len)), info["qpos_hist"]
+      )
 
     obs = self._zerocam_obs(data, info, teacher_obs)
 
@@ -1189,4 +1228,19 @@ class CubeRoll90ZeroCam(CubeRoll90Real):
 
 def domain_randomize_zerocam(model: mjx.Model, rng: jax.Array):
   scene = CubeRoll90ZeroCam(config_overrides={"impl": model.impl.value}).mj_model
-  return hardware.randomize_model(model, rng, scene)
+  rand_model, axes = hardware.randomize_model(model, rng, scene)
+  hard_prob = float(os.environ.get("ROLL_HARD_PHYSICS_PROB", "0.0"))
+  if hard_prob > 0.0:
+    cube_geoms = hardware.model_ids(scene).cube_geoms
+
+    @jax.vmap
+    def bias_friction(key, geom_fric):
+      k1, k2 = jax.random.split(key)
+      use_hard = jax.random.bernoulli(k1, hard_prob)
+      hard_fric = jax.random.uniform(k2, (), minval=0.42, maxval=0.55)
+      return jp.where(use_hard, geom_fric.at[cube_geoms, 0].set(hard_fric), geom_fric)
+
+    rand_model = rand_model.tree_replace(
+        {"geom_friction": bias_friction(rng, rand_model.geom_friction)}
+    )
+  return rand_model, axes

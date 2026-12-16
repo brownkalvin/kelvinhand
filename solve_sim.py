@@ -7,9 +7,10 @@ import csv
 from functools import lru_cache
 from itertools import product
 from pathlib import Path
+import time
 import traceback
 import tempfile
-from typing import Dict, List, Tuple
+from typing import Any, Dict, List, Tuple
 
 import jax
 import jax.numpy as jp
@@ -111,6 +112,7 @@ TURN_HOLD_STEPS = 12
 TURN_HOLD_COOLDOWN_DEFAULT = 8
 
 
+@lru_cache(maxsize=None)
 def plan_reorientation(face_normal: Tuple[int, int, int], prefer: str = "roll",
                        allow_yaw_neg: bool = False, limit_yaw: bool = False,
                        swap_3yaw: bool = False) -> Tuple[str, ...]:
@@ -310,7 +312,163 @@ def verify_cube_math() -> None:
       c.rotate_whole(ORIENTATION_ACTIONS[action])
     assert c.find_face_normal(target_color) == FACE_NORMALS["U"]
     c.turn_top_ccw90(n_ccw)
-  assert c.is_solved(), "Kociemba plan did not solve the symbolic cube"
+  assert c.is_solved()
+
+
+def clone_cube(cube: RubiksCube3D) -> RubiksCube3D:
+  c = RubiksCube3D()
+  c.stickers = cube.stickers.copy()
+  return c
+
+
+def kociemba_moves_to_plan(start_cube: RubiksCube3D, raw_moves: List[str]) -> List[Tuple[str, str, int]]:
+  plan: List[Tuple[str, str, int]] = []
+  for mv in raw_moves:
+    face_color = start_cube.stickers[(FACE_NORMALS[mv[0]], FACE_NORMALS[mv[0]])]
+    suffix = mv[1:] if len(mv) > 1 else ""
+    n_ccw = 3 if suffix == "" else (2 if suffix == "2" else 1)
+    plan.append((mv, face_color, n_ccw))
+  return plan
+
+
+def apply_color_turn(cube: RubiksCube3D, face_color: str, n_ccw: int) -> None:
+  cur_norm = cube.find_face_normal(face_color)
+  r_to_top = next(R for R in CUBE_ROTS if tuple(int(v) for v in (R @ cur_norm)) == FACE_NORMALS["U"])
+  cube.rotate_whole(r_to_top)
+  cube.turn_top_ccw90(n_ccw)
+  cube.rotate_whole(r_to_top.T)
+
+
+def simplify_plan(plan: List[Tuple[str, str, int]]) -> List[Tuple[str, str, int]]:
+  out: List[Tuple[str, str, int]] = []
+  for mv, face_color, n_ccw in plan:
+    if out and out[-1][1] == face_color:
+      merged = (out[-1][2] + n_ccw) % 4
+      if merged == 0:
+        out.pop()
+      else:
+        base = out[-1][0][0]
+        suf = "" if merged == 3 else ("2" if merged == 2 else "'")
+        out[-1] = (base + suf, face_color, merged)
+    else:
+      out.append((mv, face_color, n_ccw))
+  return out
+
+
+def score_move_plan(
+    start_cube: RubiksCube3D,
+    plan: List[Tuple[str, str, int]],
+    prefer: str = "yaw",
+    allow_yaw_neg: bool = False,
+    limit_yaw: bool = False,
+    swap_3yaw: bool = False,
+    verify_solved: bool = True,
+) -> Dict[str, Any]:
+  n_roll = n_yaw = n_3yaw = n_turnu_3 = n_turnu_12 = 0
+  if verify_solved:
+    sim = clone_cube(start_cube)
+    for _, face_color, n_ccw in plan:
+      route = plan_reorientation(sim.find_face_normal(face_color), prefer,
+                                 allow_yaw_neg, limit_yaw, swap_3yaw)
+      n_roll += route.count("roll")
+      n_yaw += route.count("yaw") + route.count("yaw_neg")
+      n_3yaw += int(route == ("yaw", "yaw", "yaw", "roll"))
+      n_turnu_3 += int(n_ccw == 3)
+      n_turnu_12 += int(n_ccw in (1, 2))
+      for a in route:
+        sim.rotate_whole(ORIENTATION_ACTIONS[a])
+      sim.turn_top_ccw90(n_ccw)
+    assert sim.is_solved(), "Candidate move plan did not solve cube"
+  else:
+    # Fast 6-center tracking (exact route parity without rotating all 54 stickers).
+    centers = {start_cube.stickers[(n, n)]: n for n in FACE_NORMALS.values()}
+    for _, face_color, n_ccw in plan:
+      route = plan_reorientation(centers[face_color], prefer,
+                                 allow_yaw_neg, limit_yaw, swap_3yaw)
+      n_roll += route.count("roll")
+      n_yaw += route.count("yaw") + route.count("yaw_neg")
+      n_3yaw += int(route == ("yaw", "yaw", "yaw", "roll"))
+      n_turnu_3 += int(n_ccw == 3)
+      n_turnu_12 += int(n_ccw in (1, 2))
+      for a in route:
+        rot = ORIENTATION_ACTIONS[a]
+        centers = {col: (int(rot[0, 0]*v[0] + rot[0, 1]*v[1] + rot[0, 2]*v[2]),
+                         int(rot[1, 0]*v[0] + rot[1, 1]*v[1] + rot[1, 2]*v[2]),
+                         int(rot[2, 0]*v[0] + rot[2, 1]*v[1] + rot[2, 2]*v[2]))
+                   for col, v in centers.items()}
+  cost = 3.0 * n_roll + 2.5 * n_3yaw + 1.5 * n_turnu_3 + 0.8 * n_yaw + 0.5 * n_turnu_12
+  return {
+      "cost": cost,
+      "n_roll": n_roll,
+      "n_3yaw": n_3yaw,
+      "n_turnu_3": n_turnu_3,
+      "n_yaw": n_yaw,
+      "n_turnu_12": n_turnu_12,
+      "n_moves": len(plan),
+  }
+
+
+def plan_robot_cost_kociemba(
+    cube: RubiksCube3D,
+    prefer: str = "yaw",
+    allow_yaw_neg: bool = False,
+    limit_yaw: bool = False,
+    swap_3yaw: bool = False,
+) -> Tuple[List[Tuple[str, str, int]], Dict[str, Any]]:
+  if cube.is_solved():
+    return [], {"cost": 0.0, "n_roll": 0, "n_3yaw": 0, "n_turnu_3": 0,
+                "n_yaw": 0, "n_turnu_12": 0, "n_moves": 0, "plan_ms": 0.0}
+  t0 = time.perf_counter()
+  candidates: List[List[Tuple[str, str, int]]] = []
+
+  # 0-move prefix (default Kociemba)
+  default_raw = kociemba.solve(cube.to_kociemba_string()).split()
+  candidates.append(kociemba_moves_to_plan(cube, default_raw))
+
+  # All 18 single-move prefixes
+  single_moves: List[Tuple[str, str, int]] = []
+  for f in ("U", "R", "F", "D", "L", "B"):
+    col = cube.stickers[(FACE_NORMALS[f], FACE_NORMALS[f])]
+    for suf, n_ccw in (("", 3), ("'", 1), ("2", 2)):
+      single_moves.append((f + suf, col, n_ccw))
+
+  for m1 in single_moves:
+    c1 = clone_cube(cube)
+    apply_color_turn(c1, m1[1], m1[2])
+    tail = [] if c1.is_solved() else kociemba_moves_to_plan(c1, kociemba.solve(c1.to_kociemba_string()).split())
+    candidates.append(simplify_plan([m1, *tail]))
+
+  # Top-12 beam of 2-move prefixes ranked by partial robot cost
+  two_move_scored: List[Tuple[float, Tuple[str, str, int], Tuple[str, str, int]]] = []
+  for m1 in single_moves:
+    for m2 in single_moves:
+      if m2[1] == m1[1]:
+        continue
+      pcost = score_move_plan(cube, [m1, m2], prefer, allow_yaw_neg, limit_yaw,
+                              swap_3yaw, verify_solved=False)["cost"]
+      two_move_scored.append((pcost, m1, m2))
+  two_move_scored.sort(key=lambda item: item[0])
+  for _, m1, m2 in two_move_scored[:12]:
+    c2 = clone_cube(cube)
+    apply_color_turn(c2, m1[1], m1[2])
+    apply_color_turn(c2, m2[1], m2[2])
+    tail = [] if c2.is_solved() else kociemba_moves_to_plan(c2, kociemba.solve(c2.to_kociemba_string()).split())
+    candidates.append(simplify_plan([m1, m2, *tail]))
+
+  best_plan = candidates[0]
+  best_stats = score_move_plan(cube, best_plan, prefer, allow_yaw_neg, limit_yaw, swap_3yaw, verify_solved=False)
+  best_key = (best_stats["cost"], best_stats["n_roll"], best_stats["n_moves"])
+  for cand in candidates[1:]:
+    stats = score_move_plan(cube, cand, prefer, allow_yaw_neg, limit_yaw, swap_3yaw, verify_solved=False)
+    key_val = (stats["cost"], stats["n_roll"], stats["n_moves"])
+    if key_val < best_key:
+      best_key = key_val
+      best_plan = cand
+      best_stats = stats
+
+  best_stats = score_move_plan(cube, best_plan, prefer, allow_yaw_neg, limit_yaw, swap_3yaw, verify_solved=True)
+  best_stats["plan_ms"] = (time.perf_counter() - t0) * 1000.0
+  return best_plan, best_stats
 
 
 def build_sticker_geom_map(m: mujoco.MjModel) -> Dict[Tuple[Tuple[int, int, int], Tuple[int, int, int]], int]:
@@ -562,6 +720,10 @@ def main(argv=None, *, case=None):
                       help="Pre-Roll rear-palm (<74mm), tightened lateral (>18mm), and mid-Roll lateral (>30mm) rollx4 guards")
   parser.add_argument("--sprint10-turnu-unstall", type=switch, default=False,
                       help="High-threshold (90-step) TurnU detent-peak unstall between 35 and 55 degrees")
+  parser.add_argument("--robot-cost-kociemba", type=switch, default=False,
+                      help="Search 0/1/2-move prefixes into Kociemba to minimize physical Roll and TurnU risk")
+  parser.add_argument("--hw-closed-loop-recovery", type=switch, default=False,
+                      help="Enable hardware-realistic in-hand closed-loop recovery (no state rewinding, max 3 per solve)")
   parser.add_argument("--swap-3yaw-route", type=switch, default=False,
                       help="Replace only the 4-move yaw yaw yaw roll route with yaw roll roll roll")
   parser.add_argument("--turnu-yaw-reseat", type=switch, default=False,
@@ -688,21 +850,34 @@ def main(argv=None, *, case=None):
     parser.error(str(exc))
   cube.rotate_whole(CUBE_ROTS[args.initial_orientation])
 
-  # Solve via Kociemba
-  koci_str = cube.to_kociemba_string()
-  raw_solution = [] if cube.is_solved() else kociemba.solve(koci_str).split()
-  # Record each move by its center-sticker color so it stays invariant as the cube flips in hand
-  move_plan = []
-  for mv in raw_solution:
-    face_color = cube.stickers[(FACE_NORMALS[mv[0]], FACE_NORMALS[mv[0]])]
-    suffix = mv[1:] if len(mv) > 1 else ""
-    n_ccw = 3 if suffix == "" else (2 if suffix == "2" else 1)
-    move_plan.append((mv, face_color, n_ccw))
+  # Solve via Kociemba (optionally minimizing physical robot cost)
+  limited_plan = args.limit_yaw_routes and not args.demo_physics
+  swap_3yaw_plan = args.swap_3yaw_route and not args.demo_physics
+  if args.robot_cost_kociemba:
+    move_plan, plan_stats = plan_robot_cost_kociemba(
+        cube, args.prefer_reorientation,
+        allow_yaw_neg=args.yaw_neg_ckpt is not None,
+        limit_yaw=limited_plan, swap_3yaw=swap_3yaw_plan,
+    )
+    raw_solution = [mv for mv, _, _ in move_plan]
+  else:
+    koci_str = cube.to_kociemba_string()
+    raw_solution = [] if cube.is_solved() else kociemba.solve(koci_str).split()
+    move_plan = kociemba_moves_to_plan(cube, raw_solution)
+    plan_stats = score_move_plan(
+        cube, move_plan, args.prefer_reorientation,
+        allow_yaw_neg=args.yaw_neg_ckpt is not None,
+        limit_yaw=limited_plan, swap_3yaw=swap_3yaw_plan, verify_solved=True,
+    )
 
   print(f"Scramble ({len(scramble)}): {' '.join(scramble)}")
   if args.initial_orientation:
     print(f"Initial orientation: {args.initial_orientation} (whole cube rotated at setup)")
   print(f"Kociemba ({len(raw_solution)}): {' '.join(raw_solution)}")
+  print(f"Plan cost: {plan_stats['cost']:.1f} (N_roll={plan_stats['n_roll']}, "
+        f"N_3yaw={plan_stats['n_3yaw']}, N_turnu_3={plan_stats['n_turnu_3']}, "
+        f"N_yaw={plan_stats['n_yaw']}"
+        + (f", plan_ms={plan_stats['plan_ms']:.1f}" if "plan_ms" in plan_stats else "") + ")")
 
   # Load MuJoCo scene
   xml_path = consts.ROOT_PATH / "xmls/scene_mjx_rubiks_U.xml"
@@ -970,11 +1145,13 @@ def main(argv=None, *, case=None):
 
   yaw_rescue_move = None
   roll_lateral_rescue_move = None
+  last_fail_kind = None
+  recoveries_used = 0
   roll_handoffs = []
 
   def run_reorient(mode: str, move_idx: int, move_str: str, next_skill: str = "turn",
                    *, forward_seat: bool = False, lateral_center: bool = False) -> bool:
-    nonlocal key, total_steps, dropped, last_skill, skill_start_time, yaw_rescue_move, roll_lateral_rescue_move
+    nonlocal key, total_steps, dropped, last_skill, skill_start_time, yaw_rescue_move, roll_lateral_rescue_move, last_fail_kind
     yaw_mode = mode in ("yaw", "yaw_neg")
     last_was_yaw = last_skill in ("yaw", "yaw_neg")
     relax_n = args.yaw_relax_steps if yaw_mode else args.roll_relax_steps
@@ -1008,9 +1185,11 @@ def main(argv=None, *, case=None):
         )
         if is_dropped():
           dropped = True
+          last_fail_kind = "drop"
           print(f"  [Move {move_idx} {move_str}] DROPPED during pre-{mode.upper()} relax!")
           return False
         if not args.demo_physics and peak_twist >= DETENT_BOUNDARY:
+          last_fail_kind = "detent_slip"
           print(f"  [Move {move_idx} {move_str}] Detent slipped during pre-{mode.upper()} relax")
           return False
     set_contact_mode(mode)
@@ -1107,9 +1286,11 @@ def main(argv=None, *, case=None):
 
       if is_dropped():
         dropped = True
+        last_fail_kind = "drop"
         print(f"  [Move {move_idx} {move_str}] DROPPED during {mode} at step {step}")
         return False
       if not args.demo_physics and peak_twist >= DETENT_BOUNDARY:
+        last_fail_kind = "detent_slip"
         print(f"  [Move {move_idx} {move_str}] Layer left its detent during {mode}: {np.degrees(peak_twist):.1f} deg")
         return False
 
@@ -1187,6 +1368,7 @@ def main(argv=None, *, case=None):
               f"(err={np.degrees(error):.1f} deg, peak layer twist={np.degrees(max_twist):.1f} deg)")
         return True
 
+    last_fail_kind = "timeout"
     print(f"  [Move {move_idx} {move_str}] {'YAW' if yaw_mode else 'ROLL'} TIMEOUT "
           f"(closest error={np.degrees(closest):.1f} deg, peak layer twist={np.degrees(max_twist):.1f} deg, "
           f"cube={d.site_xpos[cube_sid].round(4).tolist()} m, "
@@ -1201,7 +1383,7 @@ def main(argv=None, *, case=None):
 
   def run_turn_u(n_ccw: int, move_idx: int, move_str: str, wrist_roll: bool,
                  _allow_roll360: bool = True) -> bool:
-    nonlocal key, total_steps, dropped, last_skill, skill_start_time
+    nonlocal key, total_steps, dropped, last_skill, skill_start_time, last_fail_kind
     clockwise = n_ccw == 3 and negative_turn is not None
     direction = -1 if clockwise else 1
     physical_turns = 1 if clockwise else n_ccw
@@ -1249,6 +1431,7 @@ def main(argv=None, *, case=None):
       return run_turn_u(n_ccw - completed_turns, move_idx, move_str, False, _allow_roll360=False)
     cube_quat = d.qpos[c_qadr + 3 : c_qadr + 7]
     if quat_angle_err(cube_quat, np.array([1.0, 0.0, 0.0, 0.0])) > alignment_tol:
+      last_fail_kind = "timeout"
       print(f"  [Move {move_idx} {move_str}] Whole-cube pose outside TurnU handoff tolerance")
       return False
     relax_steps = args.turn_relax_steps
@@ -1282,6 +1465,7 @@ def main(argv=None, *, case=None):
           print(f"  [Move {move_idx} {move_str}] DROPPED during pre-TurnU relax!")
           return False
         if not args.demo_physics and peak_twist >= DETENT_BOUNDARY:
+          last_fail_kind = "detent_slip"
           print(f"  [Move {move_idx} {move_str}] Detent slipped during pre-TurnU relax")
           return False
     set_contact_mode("turn")
@@ -1308,6 +1492,7 @@ def main(argv=None, *, case=None):
         print(f"  [Move {move_idx} {move_str}] DROPPED during pre-turn settle!")
         return False
       if not args.demo_physics and peak_twist >= DETENT_BOUNDARY:
+        last_fail_kind = "detent_slip"
         print(f"  [Move {move_idx} {move_str}] Detent slipped during pre-turn settle")
         return False
 
@@ -1322,11 +1507,13 @@ def main(argv=None, *, case=None):
     if args.turn_seat_xy_mm > 0.0 and (
         xy_mm > args.turn_seat_xy_mm or rel_mm[2] < args.turn_seat_min_dz_mm
     ):
+      last_fail_kind = "timeout"
       print(f"  [Move {move_idx} {move_str}] Cube off-seat before TurnU "
             f"(xy={xy_mm:.1f} mm, dz={rel_mm[2]:+.1f} mm)")
       return False
     if quat_angle_err(d.qpos[c_qadr + 3 : c_qadr + 7],
                       np.array([1.0, 0.0, 0.0, 0.0])) > alignment_tol:
+      last_fail_kind = "timeout"
       print(f"  [Move {move_idx} {move_str}] Cube tilted during TurnU preparation")
       return False
 
@@ -1404,6 +1591,7 @@ def main(argv=None, *, case=None):
             return False
           u_ang = float(d.qpos[u_qadr])
           if not args.demo_physics and abs(u_ang - prev_ang) >= DETENT_BOUNDARY:
+            last_fail_kind = "detent_slip"
             print(f"  [Move {move_idx} {move_str}] Detent slipped during inter-turn desat: {np.degrees(u_ang):.1f} deg")
             return False
         motor_targets = np.clip(requested_ctrl.copy(), lowers, uppers)
@@ -1542,6 +1730,7 @@ def main(argv=None, *, case=None):
             and not clockwise and float(d.qpos[c_qadr]) < 0.075
             and abs(float(d.qpos[u_qadr]) - turn_i * QUARTER_TURN) <= 0.20):
           return recover_via_roll360(turn_i, f"timeout turn {turn_i+1}/{physical_turns}")
+        last_fail_kind = "timeout"
         cpos_now = d.site_xpos[cube_sid]
         ppos_now = d.site_xpos[palm_sid]
         print(
@@ -1561,6 +1750,7 @@ def main(argv=None, *, case=None):
         and float(c_mat[2, 2]) >= 0.85 and error > alignment_tol
     )
     if not need_square_up and (tuple(rotation[:, 2]) != FACE_NORMALS["U"] or error > alignment_tol):
+      last_fail_kind = "timeout"
       print(f"  [Move {move_idx} {move_str}] Cube lost its settled top-face pose during TurnU")
       return False
 
@@ -1692,6 +1882,348 @@ def main(argv=None, *, case=None):
       routes_used.pop()
     return False
 
+  def build_replan(cur_cube: RubiksCube3D):
+    if cur_cube.is_solved():
+      return []
+    if args.robot_cost_kociemba:
+      plan, _ = plan_robot_cost_kociemba(
+          cur_cube, args.prefer_reorientation,
+          allow_yaw_neg=args.yaw_neg_ckpt is not None,
+          limit_yaw=limited_plan, swap_3yaw=swap_3yaw_plan,
+      )
+      return plan
+    return kociemba_moves_to_plan(cur_cube, kociemba.solve(cur_cube.to_kociemba_string()).split())
+
+  def attempt_hw_closed_loop_recovery(move_idx: int, move_str: str) -> bool:
+    nonlocal key, total_steps, dropped, last_skill, recoveries_used, last_fail_kind, skill_start_time
+    if (not args.hw_closed_loop_recovery or args.demo_physics or dropped
+        or recoveries_used >= 3 or last_fail_kind not in ("timeout", "detent_slip")):
+      return False
+    fail_kind = last_fail_kind
+    x_entry = float(d.site_xpos[cube_sid][0])
+    y_entry = float(d.site_xpos[cube_sid][1])
+    if abs(y_entry) > 0.026 or x_entry > 0.105 or x_entry < 0.060:
+      print(f"  [Move {move_idx} {move_str}] Closed-loop recovery skipped: "
+            f"cube near palm edge (x={x_entry*1000:.1f}mm, y={y_entry*1000:.1f}mm)")
+      return False
+
+    def ramp_ctrl(target_ctrl: np.ndarray, n_steps: int, label: str) -> bool:
+      nonlocal total_steps, dropped
+      s_ctrl = np.clip(requested_ctrl.copy(), lowers, uppers)
+      t_ctrl = np.clip(target_ctrl, lowers, uppers)
+      for r_i in range(1, n_steps + 1):
+        frac = r_i / float(n_steps)
+        requested_ctrl[:] = (1.0 - frac) * s_ctrl + frac * t_ctrl
+        step_physics(turning=False)
+        total_steps += 1
+        if is_dropped():
+          dropped = True
+          print(f"  [Move {move_idx} {move_str}] DROPPED during {label}!")
+          return False
+      return True
+
+    n_relax = 10 if fail_kind == "detent_slip" else 6
+    home_ctrl = np.clip(m.key_ctrl[0].copy(), lowers, uppers)
+    set_contact_mode("yaw")
+    if not ramp_ctrl(home_ctrl, n_relax, "closed-loop recovery relax"):
+      return False
+    # Allow extra passive magnet settle if layer is still near the 45-deg saddle.
+    for _ in range(10):
+      u_now = float(d.qpos[u_qadr])
+      nearest_ang = round(u_now / QUARTER_TURN) * QUARTER_TURN
+      if abs(u_now - nearest_ang) <= 0.25 and abs(float(d.qvel[u_dadr])) <= 0.5:
+        break
+      requested_ctrl[:] = home_ctrl
+      step_physics(turning=False)
+      total_steps += 1
+      if is_dropped():
+        dropped = True
+        print(f"  [Move {move_idx} {move_str}] DROPPED during closed-loop magnet settle!")
+        return False
+
+    u_now = float(d.qpos[u_qadr])
+    nearest_ang = round(u_now / QUARTER_TURN) * QUARTER_TURN
+    if abs(u_now - nearest_ang) > 0.25:
+      x_cur = float(d.site_xpos[cube_sid][0])
+      y_cur = float(d.site_xpos[cube_sid][1])
+      # Step 2a: brief gentle finger open to let ball-core magnets snap free of finger friction.
+      if 0.070 <= x_cur <= 0.102 and abs(y_cur) <= 0.023:
+        open_ctrl = np.clip(0.55 * home_ctrl + 0.45 * ROLL_OPEN_CTRL, lowers, uppers)
+        if not ramp_ctrl(open_ctrl, 4, "closed-loop magnet release"):
+          return False
+        for _ in range(8):
+          u_now = float(d.qpos[u_qadr])
+          nearest_ang = round(u_now / QUARTER_TURN) * QUARTER_TURN
+          if abs(u_now - nearest_ang) <= 0.22 and abs(float(d.qvel[u_dadr])) <= 0.5:
+            break
+          requested_ctrl[:] = open_ctrl
+          step_physics(turning=False)
+          total_steps += 1
+          if is_dropped():
+            dropped = True
+            print(f"  [Move {move_idx} {move_str}] DROPPED during closed-loop magnet release hold!")
+            return False
+        if not ramp_ctrl(home_ctrl, 4, "closed-loop magnet re-close"):
+          return False
+
+      # Step 2b: if still stuck dead-center on 45-deg unstable saddle, nudge with fresh TurnU.
+      u_now = float(d.qpos[u_qadr])
+      nearest_ang = round(u_now / QUARTER_TURN) * QUARTER_TURN
+      c_mat_now = quat_to_mat(d.qpos[c_qadr + 3 : c_qadr + 7])
+      x_cur = float(d.site_xpos[cube_sid][0])
+      y_cur = float(d.site_xpos[cube_sid][1])
+      if (abs(u_now - nearest_ang) > 0.25 and float(c_mat_now[2, 2]) >= 0.85
+          and 0.072 <= x_cur <= 0.102 and abs(y_cur) <= 0.023):
+        set_contact_mode("turn")
+        skill_start_time = float(d.time)
+        hand_q = d.qpos[hand_qids].copy()
+        motor_targets = np.clip(requested_ctrl.copy(), lowers, uppers)
+        qpos_hist = np.tile(encoder_sample(hand_q), 3)
+        act_hist = np.zeros(24, dtype=np.float64)
+        gyro_quat = turn_gyro_sample()
+        for t_step in range(45):
+          turn_time = float(np.clip(t_step / 100.0, 0.0, 1.0))
+          state_obs = np.concatenate([qpos_hist, act_hist, gyro_quat, [1.0, turn_time]]).astype(np.float32)
+          key, ak = jax.random.split(key)
+          act, _ = turn_fn({"state": jp.asarray(state_obs), "privileged_state": jp.zeros(turn_pdim)}, ak)
+          act_np = np.asarray(act, dtype=np.float64)
+          mt_new = np.clip(motor_targets + act_np * 0.45, lowers, uppers)
+          motor_targets = 0.85 * mt_new + 0.15 * motor_targets
+          requested_ctrl[:] = motor_targets
+          step_physics(turning=True)
+          total_steps += 1
+          if is_dropped():
+            dropped = True
+            print(f"  [Move {move_idx} {move_str}] DROPPED during closed-loop TurnU saddle nudge!")
+            return False
+          hand_q = d.qpos[hand_qids].copy()
+          qpos_hist = np.concatenate([encoder_sample(hand_q), qpos_hist[:-8]])
+          act_hist = np.concatenate([act_np, act_hist[:-8]])
+          if (t_step + 1) % (gyro_period if hardware_sensors else 2) == 0:
+            gyro_quat = turn_gyro_sample()
+          u_now = float(d.qpos[u_qadr])
+          nearest_ang = round(u_now / QUARTER_TURN) * QUARTER_TURN
+          if abs(u_now - nearest_ang) <= 0.35:
+            break
+        set_contact_mode("yaw")
+        if not ramp_ctrl(home_ctrl, 6, "closed-loop post-nudge relax"):
+          return False
+        for _ in range(12):
+          u_now = float(d.qpos[u_qadr])
+          nearest_ang = round(u_now / QUARTER_TURN) * QUARTER_TURN
+          if abs(u_now - nearest_ang) <= 0.22 and abs(float(d.qvel[u_dadr])) <= 0.5:
+            break
+          requested_ctrl[:] = home_ctrl
+          step_physics(turning=False)
+          total_steps += 1
+          if is_dropped():
+            dropped = True
+            print(f"  [Move {move_idx} {move_str}] DROPPED during closed-loop post-nudge settle!")
+            return False
+
+    u_now = float(d.qpos[u_qadr])
+    snapped_turns = int(round(u_now / QUARTER_TURN))
+    if abs(u_now - snapped_turns * QUARTER_TURN) > 0.36:
+      print(f"  [Move {move_idx} {move_str}] Closed-loop recovery failed: layer unsettled ({np.degrees(u_now):.1f} deg)")
+      return False
+    if snapped_turns != 0:
+      cube.turn_top_ccw90(snapped_turns % 4)
+      d.qpos[u_qadr] -= snapped_turns * QUARTER_TURN
+
+    # Step 3: mid-rotation cube settle & flat-face recognition.
+    cur_quat = d.qpos[c_qadr + 3 : c_qadr + 7].copy()
+    q_meas = sample_ble_gyro(cur_quat)
+    r_snap = nearest_cube_rot(quat_to_mat(q_meas))
+    x_cur = float(d.site_xpos[cube_sid][0])
+    y_cur = float(d.site_xpos[cube_sid][1])
+    if (quat_angle_err(cur_quat, mat_to_quat(r_snap)) > np.deg2rad(22)
+        and 0.070 <= x_cur <= 0.102 and abs(y_cur) <= 0.020):
+      settle_open = np.clip(0.60 * home_ctrl + 0.40 * ROLL_OPEN_CTRL, lowers, uppers)
+      if not ramp_ctrl(settle_open, 5, "closed-loop palm settle open"):
+        return False
+      for _ in range(12):
+        requested_ctrl[:] = settle_open
+        step_physics(turning=False)
+        total_steps += 1
+        if is_dropped():
+          dropped = True
+          print(f"  [Move {move_idx} {move_str}] DROPPED during closed-loop palm settle hold!")
+          return False
+        cur_quat = d.qpos[c_qadr + 3 : c_qadr + 7].copy()
+        c_mat_s = quat_to_mat(cur_quat)
+        r_s = nearest_cube_rot(c_mat_s)
+        angvel = float(np.linalg.norm(d.qvel[c_dadr + 3 : c_dadr + 6]))
+        if angvel < 0.5 and (
+            quat_angle_err(cur_quat, mat_to_quat(r_s)) <= np.deg2rad(22)
+            or float(np.max(np.abs(c_mat_s[2, :]))) >= 0.92
+        ):
+          break
+      if not ramp_ctrl(home_ctrl, 5, "closed-loop palm settle close"):
+        return False
+      u_after = float(d.qpos[u_qadr])
+      extra_turns = int(round(u_after / QUARTER_TURN))
+      if abs(u_after - extra_turns * QUARTER_TURN) > 0.36:
+        print(f"  [Move {move_idx} {move_str}] Closed-loop recovery failed: layer unsettled after palm settle ({np.degrees(u_after):.1f} deg)")
+        return False
+      if extra_turns != 0:
+        cube.turn_top_ccw90(extra_turns % 4)
+        d.qpos[u_qadr] -= extra_turns * QUARTER_TURN
+        snapped_turns += extra_turns
+      cur_quat = d.qpos[c_qadr + 3 : c_qadr + 7].copy()
+      q_meas = sample_ble_gyro(cur_quat)
+      r_snap = nearest_cube_rot(quat_to_mat(q_meas))
+
+    c_mat_final = quat_to_mat(cur_quat)
+    face_flat = float(np.max(np.abs(c_mat_final[2, :]))) >= 0.90
+    if not face_flat and quat_angle_err(cur_quat, mat_to_quat(r_snap)) > np.deg2rad(35):
+      print(f"  [Move {move_idx} {move_str}] Closed-loop recovery failed: cube not settled on a face")
+      return False
+    reindex_cube_to_identity(r_snap)
+    recoveries_used += 1
+    last_skill = "init"
+
+    # Step 4: post-recovery positioning, lateral centering, and pose square-up.
+    x_now = float(d.site_xpos[cube_sid][0])
+    y_now = float(d.site_xpos[cube_sid][1])
+    ori_err = quat_angle_err(d.qpos[c_qadr + 3 : c_qadr + 7], np.array([1.0, 0.0, 0.0, 0.0]))
+    ok = True
+    if x_now > 0.096 and y_now < -0.016:
+      print(f"  [Move {move_idx} {move_str}] Closed-loop post-recovery skipped: "
+            f"front-right palm edge (x={x_now*1000:.1f}mm, y={y_now*1000:.1f}mm)")
+      return False
+    if y_now < -0.014 and x_now >= 0.072:
+      print(f"  [Move {move_idx} {move_str}] Closed-loop post-recovery Yaw lateral centering "
+            f"(x={x_now*1000:.1f}mm, y={y_now*1000:.1f}mm, err={np.degrees(ori_err):.1f} deg)")
+      ok = run_reorient("yaw", move_idx, move_str, next_skill="turn", lateral_center=True)
+    elif ori_err > np.deg2rad(28) and 0.074 <= x_now <= 0.099:
+      print(f"  [Move {move_idx} {move_str}] Closed-loop post-recovery Yaw diamond square-up "
+            f"(x={x_now*1000:.1f}mm, y={y_now*1000:.1f}mm, err={np.degrees(ori_err):.1f} deg)")
+      ok = run_reorient("yaw", move_idx, move_str, next_skill="turn", lateral_center=(abs(y_now) > 0.014))
+    elif x_now < 0.082 or y_now > 0.014 or ori_err > np.deg2rad(args.flip_tol_deg):
+      if abs(y_now) <= 0.022:
+        print(f"  [Move {move_idx} {move_str}] Closed-loop post-recovery rollx4 square-up "
+              f"(x={x_now*1000:.1f}mm, y={y_now*1000:.1f}mm, err={np.degrees(ori_err):.1f} deg)")
+        ok = run_four_rolls(move_idx, move_str, "turn")
+      elif x_now >= 0.072:
+        print(f"  [Move {move_idx} {move_str}] Closed-loop post-recovery Yaw square-up "
+              f"(x={x_now*1000:.1f}mm, y={y_now*1000:.1f}mm, err={np.degrees(ori_err):.1f} deg)")
+        ok = run_reorient("yaw", move_idx, move_str, next_skill="turn", lateral_center=True)
+
+    if not ok:
+      if not dropped and recoveries_used < 3 and last_fail_kind in ("timeout", "detent_slip"):
+        return attempt_hw_closed_loop_recovery(move_idx, move_str)
+      return False
+
+    last_fail_kind = None
+    print(f"  [Closed-Loop Recovery {recoveries_used}/3] kind={fail_kind}, "
+          f"Hall={snapped_turns:+d}x90 deg, x={d.site_xpos[cube_sid][0]*1000:.1f}mm, "
+          f"y={d.site_xpos[cube_sid][1]*1000:.1f}mm -> replanning from true sticker state")
+    return True
+
+  def solve_closed_loop() -> bool:
+    nonlocal most_moves_completed, best_trace, move_plan, last_fail_kind
+    nonlocal yaw_rescue_move, roll_lateral_rescue_move
+    index = 0
+    total_verified = 0
+    while index < len(move_plan):
+      move, face_color, turns = move_plan[index]
+      limited = args.limit_yaw_routes and not args.demo_physics
+      route = next(reorientation_routes(
+          cube.find_face_normal(face_color), args.prefer_reorientation,
+          allow_yaw_neg=args.yaw_neg_ckpt is not None, limit_yaw=limited,
+          swap_3yaw=(args.swap_3yaw_route and not args.demo_physics),
+      ))
+      if route:
+        print(f"  [Move {index + 1} {move}] Reorientation route: {' '.join(route)}")
+      wrist_roll = route == ("roll",) and d.site_xpos[cube_sid][0] < ROLL_SETTLE_MIN_X
+      route_ok = True
+      remaining = deque(route)
+      executed = []
+      centered = False
+      yaw_roll360_used = False
+      lateral_roll360_used = False
+      roll_entry_rear_used = False
+      yaw_rescue_move = None
+      roll_lateral_rescue_move = None
+      last_fail_kind = None
+      while remaining:
+        action = remaining.popleft()
+        if limited and action == "roll" and not centered and abs(d.qpos[c_qadr + 1]) > 0.024:
+          centered = True
+          if not run_reorient("yaw", index + 1, move, next_skill="roll", lateral_center=True):
+            route_ok = False
+            break
+          executed.append("yaw")
+          remaining = deque(plan_reorientation(cube.find_face_normal(face_color),
+                                               args.prefer_reorientation, limit_yaw=True))
+          continue
+        lat_thresh = 0.018 if args.sprint10_roll_entry_guards else 0.022
+        if ((args.sprint9_roll360_guards or args.sprint10_roll_entry_guards)
+            and not args.demo_physics and action == "roll"
+            and not lateral_roll360_used and abs(d.qpos[c_qadr + 1]) > lat_thresh
+            and quat_to_mat(d.qpos[c_qadr + 3 : c_qadr + 7])[2, 2] >= 0.85):
+          lateral_roll360_used = True
+          if float(d.qpos[c_qadr + 1]) < -0.018 and float(d.site_xpos[cube_sid][0]) >= 0.072:
+            print(f"  [Move {index + 1} {move}] Pre-Roll Yaw lateral centering at y={d.qpos[c_qadr+1]*1000:.1f} mm")
+            if not run_reorient("yaw", index + 1, move, next_skill="roll", lateral_center=True):
+              route_ok = False
+              break
+            executed.append("yaw")
+            remaining = deque(next(reorientation_routes(
+                cube.find_face_normal(face_color), args.prefer_reorientation,
+                allow_yaw_neg=args.yaw_neg_ckpt is not None, limit_yaw=limited,
+                swap_3yaw=(args.swap_3yaw_route and not args.demo_physics),
+            )))
+            continue
+          print(f"  [Move {index + 1} {move}] Pre-Roll rollx4 centering at y={d.qpos[c_qadr+1]*1000:.1f} mm")
+          if not run_four_rolls(index + 1, move, "roll"):
+            route_ok = False
+            break
+        if (args.sprint10_roll_entry_guards and not args.demo_physics and action == "roll"
+            and not roll_entry_rear_used and float(d.site_xpos[cube_sid][0]) < 0.074
+            and quat_to_mat(d.qpos[c_qadr + 3 : c_qadr + 7])[2, 2] >= 0.85):
+          roll_entry_rear_used = True
+          print(f"  [Move {index + 1} {move}] Pre-Roll rollx4 rear-palm guard at x={d.site_xpos[cube_sid][0]*1000:.1f} mm")
+          if not run_four_rolls(index + 1, move, "roll"):
+            route_ok = False
+            break
+        if (args.turnu_roll360_recovery and not args.demo_physics
+            and action in ("yaw", "yaw_neg") and not yaw_roll360_used
+            and float(d.site_xpos[cube_sid][0]) < 0.074):
+          yaw_roll360_used = True
+          print(f"  [Move {index + 1} {move}] Pre-Yaw rollx4 forward-walk guard "
+                f"(x={d.site_xpos[cube_sid][0]*1000:.1f}mm < 74mm)")
+          for r_k in range(4):
+            if not run_reorient("roll", index + 1, move, next_skill="roll" if r_k < 3 else "turn"):
+              route_ok = False
+              break
+          if not route_ok:
+            break
+        next_skill = "roll" if "roll" in remaining else "turn"
+        if not run_reorient(action, index + 1, move, next_skill=next_skill):
+          route_ok = False
+          break
+        executed.append(action)
+      move_ok = route_ok
+      if move_ok:
+        assert cube.find_face_normal(face_color) == FACE_NORMALS["U"], "Wrong layer at handoff"
+        move_ok = run_turn_u(turns, index + 1, move, wrist_roll)
+      if move_ok:
+        total_verified += 1
+        most_moves_completed = max(most_moves_completed, total_verified)
+        best_trace = trace.copy()
+        routes_used.append(tuple(executed))
+        index += 1
+      elif attempt_hw_closed_loop_recovery(index + 1, move):
+        if cube.is_solved():
+          return True
+        move_plan = build_replan(cube)
+        index = 0
+        print(f"  [Closed-Loop Replan] {len(move_plan)} moves remaining: {' '.join(m[0] for m in move_plan)}")
+      else:
+        return False
+    return cube.is_solved()
+
   set_contact_mode("yaw")
   if args.test_chain:
     for index, skill in enumerate(args.test_chain, 1):
@@ -1728,7 +2260,9 @@ def main(argv=None, *, case=None):
     return passed and end_x >= ROLL_SETTLE_MIN_X
   capture(f"Scramble: {' '.join(scramble)}", f"Kociemba plan ({len(move_plan)} moves): {' '.join(raw_solution)}", 24)
   best_trace = trace.copy()
-  solved = solve_from(0)
+  solved = solve_closed_loop() if args.hw_closed_loop_recovery else solve_from(0)
+  if args.hw_closed_loop_recovery:
+    print(f"Closed-loop recoveries used: {recoveries_used}")
   if args.roll_handoff_dir is not None and roll_handoffs:
     qpos, qvel, ctrl, source = map(np.asarray, zip(*roll_handoffs))
     args.roll_handoff_dir.mkdir(parents=True, exist_ok=True)
