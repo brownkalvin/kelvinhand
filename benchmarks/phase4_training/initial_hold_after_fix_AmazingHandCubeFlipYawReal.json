@@ -1,0 +1,16 @@
+[
+  {
+    "env": "AmazingHandCubeFlipYawReal",
+    "seed": 42,
+    "worlds": 128,
+    "steps": 20,
+    "worst_world": 22,
+    "worst_twist_deg": 44.428594456464985,
+    "worst_latency_steps": 0,
+    "worst_start_x": 0.0763392373919487,
+    "worlds_ge_5deg": 12,
+    "slips": 3,
+    "drops": 7,
+    "passed": false
+  }
+]

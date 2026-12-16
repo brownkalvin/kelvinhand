@@ -409,11 +409,13 @@ def phase4_yaw_config() -> config_dict.ConfigDict:
   cfg.reward_config.scales.wrist_guard = -40.0
   cfg.reward_config.scales.forward = 15.0
   cfg.reward_config.scales.wrist_progress = 0.0
+  cfg.reward_config.scales.goal_alignment = 0.0
   cfg.reward_config.scales.completion = 100.0
   cfg.max_action_delay = 2
   cfg.completion_min_x = 0.082
   cfg.forward_x_max = 0.0
   cfg.rear_reset_frac = 0.0
+  cfg.rear_home_reset_frac = 0.0
   cfg.rear_pos_min = [0.066, -0.015, 0.0295]
   cfg.rear_pos_max = [0.078, 0.015, 0.050]
   cfg.hand_bank = "yaw_hand_bank.npz"
@@ -479,6 +481,12 @@ class CubeFlipYawReal(_CubeFlipCardinal):
         p_idx = jax.random.randint(pose_rng, (), 0, home_q68.shape[0])
         cube_pos = data.qpos[self._cube_qpos_adr : self._cube_qpos_adr + 3]
         use_open = (cube_pos[2] < 0.046) | (cube_pos[0] < 0.084)
+        rear_home_frac = float(self._config.get("rear_home_reset_frac", 0.0))
+        if rear_home_frac > 0.0:
+          rear_home = (cube_pos[0] < 0.082) & (
+              jax.random.uniform(jax.random.fold_in(pose_rng, 1), ()) < rear_home_frac
+          )
+          use_open &= ~rear_home
         q68 = jp.where(use_open, open_q68[p_idx], home_q68[p_idx])
         c8 = jp.where(use_open, open_c8[p_idx], home_c8[p_idx])
         data = mjx_env.make_data(
@@ -505,6 +513,7 @@ class CubeFlipYawReal(_CubeFlipCardinal):
           self._config.history_len,
       )
       metrics.update({"reward/forward": jp.zeros(()), "reward/wrist_progress": jp.zeros(()),
+                      "reward/goal_alignment": jp.zeros(()),
                       "dropped": jp.zeros(()),
                       "layer_slip": jp.zeros(())})
     return state.replace(data=data, info=info, metrics=metrics, obs=self._get_obs(data, info, rng))
@@ -600,6 +609,8 @@ class CubeFlipYawReal(_CubeFlipCardinal):
         "termination": done,
     }
     if phase4:
+      if "goal_alignment" in scales:
+        r_terms["goal_alignment"] = prog
       fwd_x_max = float(self._config.get("forward_x_max", 0.0))
       if fwd_x_max > 0.0:
         r_terms["forward"] = (cube_pos[0] < fwd_x_max).astype(jp.float32) * data.qvel[self._cube_dof_adr]
@@ -664,6 +675,24 @@ class CubeFlipYawReal(_CubeFlipCardinal):
 
 
 
+def phase4_yaw_neg_config() -> config_dict.ConfigDict:
+  cfg = phase4_yaw_config()
+  cfg.reset_pos_min = [0.072, -0.012, 0.0295]
+  cfg.reset_pos_max = [0.096, 0.012, 0.050]
+  cfg.forward_x_max = 0.082
+  cfg.reward_config.scales.slice_twist = -19.5
+  return cfg
+
+
+class CubeFlipYawNegReal(CubeFlipYawReal):
+  """Reorient the cube by a negative quarter-turn about Z."""
+
+  AXIS = (0.0, 0.0, -1.0)
+
+  def __init__(self, config=None, config_overrides=None):
+    super().__init__(phase4_yaw_neg_config() if config is None else config, config_overrides)
+
+
 def real_roll_config() -> config_dict.ConfigDict:
   cfg = real_config()
   cfg.snap_tol_rad = 0.35       # ~20 deg alignment window for +X roll
@@ -706,7 +735,7 @@ class CubeFlipPitchReal(CubeFlipYawReal):
 
 def domain_randomize_phase4(model: mjx.Model, rng: jax.Array):
   scene = CubeFlipYawReal(config_overrides={"impl": model.impl.value}).mj_model
-  return hardware.randomize_model(model, rng, scene)
+  return hardware.randomize_model(model, rng, scene, gain_scale=hardware.CPU_GAIN_SCALE)
 
 
 def domain_randomize_real(model: mjx.Model, rng: jax.Array):

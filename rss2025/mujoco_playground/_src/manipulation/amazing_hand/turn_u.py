@@ -1,11 +1,13 @@
 """Realistic +90-deg U-layer turn with GAN i4 Leap magnetic detents, stop-and-settle control, and zero-camera obs."""
 
+from pathlib import Path
 from typing import Any, Dict, Optional, Tuple, Union
 
 import jax
 import jax.numpy as jp
 from ml_collections import config_dict
 from mujoco import mjx
+import numpy as np
 
 from mujoco_playground._src import mjx_env
 from mujoco_playground._src.manipulation.amazing_hand import amazing_hand_constants as consts
@@ -55,7 +57,12 @@ def default_config() -> config_dict.ConfigDict:
 def real_config() -> config_dict.ConfigDict:
   cfg = default_config()
   cfg.phase4 = True
+  cfg.max_action_delay = 2
+  cfg.reset_history_between_moves = False
+  cfg.spawn_table = "turn_u_reset_bank.npz"
   cfg.wrist_x_min = 0.084
+  cfg.wrist_drift_floor = 0.080
+  cfg.turns_per_episode = 0
   cfg.reset_x_range = [0.080, 0.096]
   cfg.reset_y_range = [-0.010, 0.010]
   cfg.reset_z_range = [0.047, 0.055]
@@ -64,6 +71,9 @@ def real_config() -> config_dict.ConfigDict:
   cfg.reward_config.scales.wrist_progress = 0.0
   cfg.reward_config.scales.overshoot = -60.0
   cfg.reward_config.scales.brake = 5.0
+  cfg.reward_config.scales.top_face_pose = -10.0
+  cfg.reward_config.scales.backward_drift = 0.0
+  cfg.reward_config.scales.forward_completion = 0.0
   return cfg
 
 
@@ -98,6 +108,7 @@ class CubeTurnU(amazing_hand_base.AmazingHandEnv):
         config_overrides=config_overrides,
     )
     self._post_init()
+    self._reset_bank = None
 
   def _post_init(self) -> None:
     self._hand_qids = jp.array(
@@ -171,6 +182,13 @@ class CubeTurnU(amazing_hand_base.AmazingHandEnv):
     qpos = qpos.at[self._cube_qpos_adr + 3 : self._cube_qpos_adr + 7].set(jp.array([1.0, 0.0, 0.0, 0.0]))
 
     u_init = jax.random.uniform(rng_ang, (), minval=-0.05, maxval=0.05)
+    if self._reset_bank is not None:
+      bank_qpos, bank_ctrl, bank_pos = self._reset_bank
+      idx = jax.random.randint(rng_pos, (), 0, bank_pos.shape[0])
+      qpos = qpos.at[:68].set(bank_qpos[idx])
+      qpos = qpos.at[self._cube_qpos_adr : self._cube_qpos_adr + 3].set(bank_pos[idx])
+      hand_q = bank_ctrl[idx]
+      u_init *= 0.4
     qpos = qpos.at[self._u_qpos_adr].set(u_init)
 
     qvel = jp.zeros(self.mjx_model.nv)
@@ -347,7 +365,7 @@ class CubeTurnU(amazing_hand_base.AmazingHandEnv):
         info["qpos_hist"],
         info["act_hist"],
         info["gyro_quat"],
-        jp.array([1.0, turn_time]),
+        jp.array([np.sign(self._config.turn_step_rad), turn_time]),
     ])
 
     hand_qvel = data.qvel[self._hand_dqids]
@@ -411,6 +429,11 @@ class CubeTurnUReal(CubeTurnU):
 
   def __init__(self, config=None, config_overrides=None):
     super().__init__(real_config() if config is None else config, config_overrides)
+    if spawn_table := self._config.get("spawn_table"):
+      with np.load(Path(__file__).with_name(spawn_table)) as bank:
+        self._reset_bank = tuple(
+            jp.asarray(bank[key], dtype=jp.float32) for key in ("qpos68", "ctrl8", "pos3")
+        )
     hardware.configure_nominal(self._mj_model)
     self._mjx_model = mjx_env.put_model(self._mj_model, impl=self._config.impl)
 
@@ -419,10 +442,16 @@ class CubeTurnUReal(CubeTurnU):
     state = super().reset(rng)
     info = {
         **state.info,
-        **hardware.reset_info(hardware_rng, state.data.ctrl, state.info["gyro_quat"]),
+        **hardware.reset_info(
+            hardware_rng, state.data.ctrl, state.info["gyro_quat"],
+            max_delay=int(self._config.get("max_action_delay", 2)),
+        ),
         "turn_start_ang": jp.zeros(()),
         "target_ang": jp.asarray(self._config.turn_step_rad),
     }
+    if self._config.get("reset_history_between_moves", False):
+      info["move_step"] = jp.zeros((), dtype=jp.int32)
+      info["move_turns_left"] = jax.random.randint(jax.random.fold_in(rng, 1), (), 1, 4)
     info["qpos_hist"] = jp.tile(
         hardware.noisy_joints(encoder_rng, state.data.qpos[self._hand_qids]),
         self._config.history_len,
@@ -432,6 +461,9 @@ class CubeTurnUReal(CubeTurnU):
         "reward/wrist_guard": jp.zeros(()),
         "reward/wrist_progress": jp.zeros(()),
         "reward/brake": jp.zeros(()),
+        "reward/top_face_pose": jp.zeros(()),
+        "reward/backward_drift": jp.zeros(()),
+        "reward/forward_completion": jp.zeros(()),
         "dropped": jp.zeros(()),
         "detent_overshoot": jp.zeros(()),
     }
@@ -452,7 +484,10 @@ class CubeTurnUReal(CubeTurnU):
         state.info, motor_targets, state.data.ctrl, self.dt
     )
     turn_start = state.info["turn_start_ang"]
-    max_angle = turn_start + hardware.TURN_OVERSHOOT_LIMIT_RAD
+    turn_step = float(self._config.turn_step_rad)
+    direction = 1.0 if turn_step > 0 else -1.0
+    overshoot_limit = (hardware.TURN_OVERSHOOT_LIMIT_RAD if direction > 0
+                       else abs(turn_step) + np.deg2rad(15.0))
 
     # Apply GAN i4 Leap magnetic detent torque at every 5 ms physics substep
     k_detent = state.info["k_detent"]
@@ -465,7 +500,7 @@ class CubeTurnUReal(CubeTurnU):
     def _substep(d, _):
       # Warp steps the batch together. Hold the terminal pose and clock for
       # worlds that crossed the boundary while other worlds finish this scan.
-      stopped = d.qpos[self._u_qpos_adr] >= max_angle
+      stopped = direction * (d.qpos[self._u_qpos_adr] - turn_start) >= overshoot_limit
       stepped = _advance(d)
       return stepped.replace(
           qpos=jp.where(stopped, d.qpos, stepped.qpos),
@@ -484,7 +519,6 @@ class CubeTurnUReal(CubeTurnU):
 
     u_ang = self._u_angle(data)
     u_vel = data.qvel[self._u_dof_adr]
-    turn_step = float(self._config.turn_step_rad)
     target_ang = state.info["target_ang"]
 
     prog = jp.clip((u_ang - turn_start) / turn_step, 0.0, 1.0)
@@ -496,14 +530,20 @@ class CubeTurnUReal(CubeTurnU):
     is_slow = jp.abs(u_vel) <= self._config.settle_vel_rad
     palm_dist = jp.linalg.norm(cube_pos - palm_pos)
     dropped = (cube_pos[2] < -0.02) | (palm_dist > 0.15) | ~jp.all(jp.isfinite(data.qpos))
-    detent_overshoot = u_ang >= max_angle
+    detent_overshoot = direction * (u_ang - turn_start) >= overshoot_limit
     done = (dropped | detent_overshoot).astype(jp.float32)
     seated = cube_pos[0] >= float(self._config.wrist_x_min) - 0.002
-    settling = in_window & is_slow & seated & ~dropped & ~detent_overshoot
+    live_quat = data.qpos[self._cube_qpos_adr + 3 : self._cube_qpos_adr + 7]
+    # Compare with upright cardinal orientations, as the solver does at handoff.
+    w, z = jp.abs(live_quat[jp.array([0, 3])])
+    upright_alignment = jp.maximum(jp.maximum(w, z), (w + z) / jp.sqrt(2.0))
+    top_face_error = jp.maximum(1.0 - jp.square(upright_alignment), 0.0)
+    top_face_aligned = upright_alignment >= jp.cos(jp.deg2rad(10.0))
+    settling = in_window & is_slow & seated & top_face_aligned & ~dropped & ~detent_overshoot
     settle_steps = jp.where(settling, state.info["settle_steps"] + 1, jp.array(0, dtype=jp.int32))
     completed = settle_steps >= int(self._config.settle_steps_req)
 
-    relative_angle = u_ang - turn_start
+    relative_angle = direction * (u_ang - turn_start)
     overshoot = jp.square(jp.maximum(relative_angle - 1.71, 0.0))
     brake = (relative_angle >= 1.466) & (relative_angle <= 1.675)
     if self._config.brake_requires_seat:
@@ -511,6 +551,9 @@ class CubeTurnUReal(CubeTurnU):
     wrist_deficit = jp.maximum(float(self._config.wrist_x_min) - cube_pos[0], 0.0)
     prev_x = state.data.qpos[self._cube_qpos_adr]
     wrist_progress = jp.maximum(float(self._config.wrist_x_min) - prev_x, 0.0) - wrist_deficit
+    drift_floor = float(self._config.get("wrist_drift_floor", 0.080))
+    backward_drift = jp.square(jp.maximum(drift_floor - cube_pos[0], 0.0) / 0.010)
+    forward_completion = completed & (cube_pos[0] >= 0.084)
 
     next_start = jp.where(completed, target_ang, turn_start)
     next_target = jp.where(completed, target_ang + turn_step, target_ang)
@@ -527,6 +570,9 @@ class CubeTurnUReal(CubeTurnU):
         "brake": brake * jp.exp(-jp.square(u_vel) / 1.5),
         "wrist_guard": wrist_deficit,
         "wrist_progress": wrist_progress,
+        "top_face_pose": top_face_error,
+        "backward_drift": backward_drift,
+        "forward_completion": forward_completion.astype(jp.float32),
         "base_angvel": jp.sum(jp.square(cube_angvel)),
         "action_rate": jp.sum(jp.square(action - state.info["last_act"])),
         "torques": jp.sum(jp.square(data.actuator_force)),
@@ -535,13 +581,15 @@ class CubeTurnUReal(CubeTurnU):
     scaled = {k: v * scales[k] for k, v in r_terms.items()}
     reward = jp.clip(sum(scaled.values()), -50.0, 150.0)
 
-    live_quat = data.qpos[self._cube_qpos_adr + 3 : self._cube_qpos_adr + 7]
     gyro_quat = hardware.update_gyro(gyro_rng, state.info, live_quat, step_num, self.dt)
     noisy_qpos = hardware.noisy_joints(rng_j, hand_qpos)
     qpos_hist = jp.concatenate([noisy_qpos, state.info["qpos_hist"][:-consts.NU]])
     act_hist = jp.concatenate([action, state.info["act_hist"][:-consts.NU]])
 
     new_successes = state.info["successes"] + completed.astype(jp.float32)
+    turns_per_episode = int(self._config.get("turns_per_episode", 0))
+    if turns_per_episode > 0:
+      done = jp.maximum(done, (new_successes >= turns_per_episode).astype(jp.float32))
     new_info = {
         **state.info,
         "rng": rng,
@@ -559,6 +607,21 @@ class CubeTurnUReal(CubeTurnU):
         "act_hist": act_hist,
         "successes": new_successes,
     }
+    if self._config.get("reset_history_between_moves", False):
+      # The supervisor keeps physical state but starts a new observation history
+      # after a complete solver move of one, two, or three quarter-turns.
+      turns_left = state.info["move_turns_left"] - completed.astype(jp.int32)
+      new_move = turns_left == 0
+      move_step = state.info["move_step"] + 1
+      next_move_count = jax.random.randint(jax.random.fold_in(rng, 1), (), 1, 4)
+      sampled_gyro = hardware.update_gyro(gyro_rng, state.info, live_quat, move_step, self.dt)
+      new_info.update(
+          move_step=jp.where(new_move, 0, move_step),
+          move_turns_left=jp.where(new_move, next_move_count, turns_left),
+          qpos_hist=jp.where(new_move, jp.tile(noisy_qpos, self._config.history_len), qpos_hist),
+          act_hist=jp.where(new_move, jp.zeros_like(act_hist), act_hist),
+          gyro_quat=jp.where(new_move, hardware.sample_gyro(gyro_rng, live_quat, 0.0), sampled_gyro),
+      )
 
     obs = self._get_obs(data, new_info, rng_obs)
     metrics = dict(state.metrics)
@@ -576,6 +639,21 @@ class CubeTurnUReal(CubeTurnU):
     )
 
 
+def neg_real_config() -> config_dict.ConfigDict:
+  cfg = real_config()
+  cfg.turn_step_rad = -np.pi / 2.0
+  cfg.spawn_table = "turn_u_neg_reset_bank.npz"
+  cfg.reset_x_range = [0.078, 0.098]
+  return cfg
+
+
+class CubeTurnU_NegReal(CubeTurnUReal):
+  """Clockwise quarter-turn with the shared 54-feature hardware actor."""
+
+  def __init__(self, config=None, config_overrides=None):
+    super().__init__(neg_real_config() if config is None else config, config_overrides)
+
+
 def domain_randomize_real(model: mjx.Model, rng: jax.Array):
-  scene = CubeTurnUReal(config_overrides={"impl": model.impl.value}).mj_model
-  return hardware.randomize_model(model, rng, scene)
+  scene = CubeTurnUReal(config_overrides={"impl": model.impl.value, "spawn_table": ""}).mj_model
+  return hardware.randomize_model(model, rng, scene, gain_scale=hardware.CPU_GAIN_SCALE)

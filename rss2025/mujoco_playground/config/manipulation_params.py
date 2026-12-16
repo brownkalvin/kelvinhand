@@ -249,7 +249,7 @@ def brax_ppo_config(
         policy_obs_key="state",
         value_obs_key="privileged_state",
     )
-  elif env_name in ("AmazingHandCubeTurnU", "AmazingHandCubeTurnUReal", "AmazingHandCubeTurnR", "AmazingHandCubeFlipYaw", "AmazingHandCubeFlipYawReal", "AmazingHandCubeFlipRollReal", "AmazingHandCubeFlipPitchReal", "AmazingHandCubeFlipPitch", "AmazingHandCubeFlipRoll", "AmazingHandCubeFlipRollPos"):
+  elif env_name in ("AmazingHandCubeTurnU", "AmazingHandCubeTurnUReal", "AmazingHandCubeTurnU_NegReal", "AmazingHandCubeTurnR", "AmazingHandCubeFlipYaw", "AmazingHandCubeFlipYawReal", "AmazingHandCubeFlipYawNegReal", "AmazingHandCubeFlipRollReal", "AmazingHandCubeFlipPitchReal", "AmazingHandCubeFlipPitch", "AmazingHandCubeFlipRoll", "AmazingHandCubeFlipRollPos"):
     rl_config.num_timesteps = 20_000_000
     rl_config.num_evals = 5
     rl_config.num_minibatches = 32

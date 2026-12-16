@@ -20,6 +20,7 @@ CUBE_FRICTION = (0.25, 0.55)
 DETENT_NM = (0.003, 0.009)
 MASS_SCALE = (0.85, 1.15)
 GAIN_SCALE = (0.75, 1.25)
+CPU_GAIN_SCALE = (0.80, 1.20)
 DAMPING_SCALE = (0.70, 1.40)
 FINGERTIP_FRICTION_SCALE = (0.60, 1.40)
 HINGE_FRICTION_LOSS = (0.0005, 0.0020)
@@ -59,7 +60,7 @@ def configure_nominal(model: mujoco.MjModel) -> None:
   model.actuator_forcerange[:] = (-0.226, 0.226)
 
 
-def randomize_model(model: mjx.Model, rng: jax.Array, nominal: mujoco.MjModel):
+def randomize_model(model: mjx.Model, rng: jax.Array, nominal: mujoco.MjModel, *, gain_scale=GAIN_SCALE):
   ids = model_ids(nominal)
 
   @jax.vmap
@@ -71,7 +72,7 @@ def randomize_model(model: mjx.Model, rng: jax.Array, nominal: mujoco.MjModel):
                               minval=FINGERTIP_FRICTION_SCALE[0], maxval=FINGERTIP_FRICTION_SCALE[1])
     hinge_damping = jax.random.uniform(keys[3], (), minval=DAMPING_SCALE[0], maxval=DAMPING_SCALE[1])
     hinge_loss = jax.random.uniform(keys[4], (), minval=HINGE_FRICTION_LOSS[0], maxval=HINGE_FRICTION_LOSS[1])
-    kp = jax.random.uniform(keys[5], (model.nu,), minval=GAIN_SCALE[0], maxval=GAIN_SCALE[1])
+    kp = jax.random.uniform(keys[5], (model.nu,), minval=gain_scale[0], maxval=gain_scale[1])
     kd = jax.random.uniform(keys[6], (model.nu,), minval=DAMPING_SCALE[0], maxval=DAMPING_SCALE[1])
     torque = jax.random.uniform(keys[7], (model.nu,), minval=TORQUE_LIMIT_NM[0], maxval=TORQUE_LIMIT_NM[1])
     geom_friction = model.geom_friction.at[ids.cube_geoms, 0].set(friction)
@@ -107,7 +108,7 @@ def randomize_cpu(model: mujoco.MjModel, rng: np.random.Generator) -> float:
   )
   model.dof_frictionloss[ids.hinge_dof] = rng.uniform(*HINGE_FRICTION_LOSS)
   model.dof_damping[ids.hinge_dof] *= rng.uniform(*DAMPING_SCALE)
-  kp = rng.uniform(0.80, 1.20, model.nu)  # Stress-test range specified separately.
+  kp = rng.uniform(*CPU_GAIN_SCALE, model.nu)
   kd = rng.uniform(*DAMPING_SCALE, size=model.nu)
   model.dof_damping[ids.hand_dofs] *= kd
   model.actuator_gainprm[:, 0] *= kp
