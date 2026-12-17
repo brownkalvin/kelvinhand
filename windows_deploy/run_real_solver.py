@@ -3,6 +3,8 @@ import argparse
 from collections import deque
 from contextlib import ExitStack
 from datetime import datetime
+from hashlib import sha256
+import json
 from pathlib import Path
 import time
 
@@ -11,14 +13,14 @@ from kociemba.pykociemba.cubiecube import CubieCube, moveCube
 from kociemba.pykociemba.facecube import FaceCube
 import numpy as np
 
-from drivers.gan_i4_client import (GanI4Client, MockGanI4Client, axis_angle, multiply, IDENTITY)
+from drivers.gan_i4_client import (GanI4Client, MockGanI4Client, axis_angle, multiply, inverse, IDENTITY)
 from drivers.hand_driver import DT, HandDriver, MockHandDriver
 from policy.numpy_policy import NumpyPolicy, ROLES, write_dummy
 from project import ROOT, config, write_json
 from vision.palm_xy_tracker import MockPalmXYTracker, PalmXYTracker
 
 FACE_ORDER = "URFDLB"
-NORMALS = dict(zip(FACE_ORDER, ((0,0,1), (1,0,0), (0,-1,0), (0,0,-1), (-1,0,0), (0,1,0))))
+NORMALS = dict(zip(FACE_ORDER, ((0,0,1), (0,1,0), (1,0,0), (0,0,-1), (0,-1,0), (-1,0,0))))
 ROTATIONS = {"yaw": np.array([[0,-1,0],[1,0,0],[0,0,1]]),
              "roll": np.array([[1,0,0],[0,0,-1],[0,1,0]])}
 QUARTERS = {"yaw": axis_angle([0,0,1], 90), "roll": axis_angle([1,0,0], 90)}
@@ -53,13 +55,31 @@ def cube_string(cube):
     return cube.toFaceCube().to_String()
 
 
-def load_policies(mock, model_dir):
-    if mock:
-        model_dir = ROOT / "logs/mock_models"
-        model_dir.mkdir(exist_ok=True)
-        for seed, role in enumerate(ROLES):
-            write_dummy(model_dir / f"{role}_54d.npz", seed)
-    return {role: NumpyPolicy(model_dir / f"{role}_54d.npz") for role in ROLES}
+def load_policies(model_dir):
+    manifest = json.loads((model_dir / "validation.json").read_text(encoding="utf-8"))
+    policies, hashes = {}, {}
+    for role in ROLES:
+        path = model_dir / f"{role}_54d.npz"
+        hashes[role] = sha256(path.read_bytes()).hexdigest()
+        if hashes[role] != manifest[role]["sha256"]:
+            raise ValueError(f"SHA-256 mismatch for {path}")
+        policies[role] = NumpyPolicy(path)
+    return policies, hashes
+
+
+def policy_observation(role, qhist, ahist, gyro, settled_orientation, step):
+    # Remove the already-accounted-for whole-cube rotation as the SIL solver does.
+    pose = multiply(gyro, inverse(settled_orientation))
+    if role == "turn_u":
+        if pose[0] < 0:
+            pose = -pose
+        features = np.r_[pose, 1., min(step / 100., 1.)]
+    else:
+        w, x, y, z = multiply(pose, inverse(QUARTERS[role]))
+        # Last two rows of the goal-relative rotation matrix, in row order.
+        features = (2*(x*y+w*z), 1-2*(x*x+z*z), 2*(y*z-w*x),
+                    2*(x*z-w*y), 2*(y*z+w*x), 1-2*(x*x+y*y))
+    return np.asarray(np.r_[qhist, ahist, features], dtype=np.float32)
 
 
 class Supervisor:
@@ -74,6 +94,11 @@ class Supervisor:
         self.ahist = None
         self.target = None
         self.move_telemetry = None
+        self.max_recoveries = settings["supervisor"].get("max_recoveries", 3)
+        if type(self.max_recoveries) is not int or self.max_recoveries < 0:
+            raise ValueError("max_recoveries must be a nonnegative integer")
+        self.data.update(max_recoveries=self.max_recoveries, recoveries_used=0,
+                         policy_calls=dict.fromkeys(ROLES, 0))
         self.scales = {role: float(settings["supervisor"][f"{role.split('_')[0]}_action_scale"]) for role in ROLES}
         if any(not 0 < scale <= .5 for scale in self.scales.values()):
             raise ValueError("Invalid policy action scale")
@@ -125,8 +150,9 @@ class Supervisor:
         if hold or events:
             action = np.zeros(8, np.float32)
         else:
-            obs = np.asarray(np.r_[self.qhist, self.ahist, quat, 1., min(step / 100., 1.)], dtype=np.float32)
+            obs = policy_observation(role, self.qhist, self.ahist, quat, self.quat_target, step)
             action = self.policies[role].act(obs)
+            self.data["policy_calls"][role] += 1
         self.ahist = np.r_[action, self.ahist[:16]]
         self.target = self.hand.write_targets(self.target + action * self.scales[role])
         elapsed = 1000 * (time.perf_counter() - began)
@@ -166,6 +192,9 @@ class Supervisor:
             return
         if self.move_telemetry["roll360_recoveries"]:
             raise RuntimeError("Cube left the safe seat again within the same move")
+        if self.data["recoveries_used"] >= self.max_recoveries:
+            raise RuntimeError("Solve-wide recovery budget exhausted")
+        self.data["recoveries_used"] += 1
         before = self.orientation.copy()
         for _ in range(4):
             self.reorient("roll")
@@ -253,14 +282,29 @@ def main():
     parser.add_argument("--arm", action="store_true", help="Enable physical torque")
     parser.add_argument("--scramble")
     parser.add_argument("--config", type=Path, default=ROOT / "config/hardware_config.yaml")
-    parser.add_argument("--models", type=Path, default=ROOT / "models")
+    parser.add_argument("--models", type=Path,
+                        help="Validated model directory. Defaults to models for --arm.")
+    parser.add_argument("--dummy-weights", action="store_true",
+                        help="Generate placeholder policies for a mock-only test.")
     args = parser.parse_args()
     if not (args.arm ^ args.mock):
         parser.error("Select --mock or --arm")
+    if args.dummy_weights and (not args.mock or args.models is not None):
+        parser.error("--dummy-weights requires --mock and cannot be combined with --models")
     settings = config(args.config)
-    models = load_policies(args.mock, args.models)
+    model_dir = (args.models or (ROOT / "models")).resolve()
+    if args.dummy_weights:
+        model_dir = ROOT / "logs/mock_models"
+        model_dir.mkdir(exist_ok=True)
+        for seed, role in enumerate(ROLES):
+            write_dummy(model_dir / f"{role}_54d.npz", seed)
+        models = {role: NumpyPolicy(model_dir / f"{role}_54d.npz") for role in ROLES}
+        hashes = {}
+    else:
+        models, hashes = load_policies(model_dir)
     telemetry = dict(mock=args.mock, target_hz=20, status="failed", moves=[], period_ms=[],
-                     compute_ms=[], missed_deadlines=0)
+                     compute_ms=[], missed_deadlines=0, dummy_weights=args.dummy_weights,
+                     model_dir=str(model_dir), model_sha256=hashes)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     out = ROOT / "logs" / f"real_solve_{stamp}.json"
     try:

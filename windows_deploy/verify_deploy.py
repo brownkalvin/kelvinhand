@@ -83,7 +83,7 @@ def verify(phase):
     if phase == 5:
         return (execute("phase5_camera", "vision/palm_xy_tracker.py", "--self-test")
                 + execute("phase5_vision", "-m", "pytest", "-q", "tests/test_vision.py"))
-    output = execute("phase6_mock", "run_real_solver.py", "--mock", "--scramble", "R U R' U'")
+    output = execute("phase6_mock", "run_real_solver.py", "--mock", "--dummy-weights", "--scramble", "R U R' U'")
     path, = (Path(line.strip()) for line in output.splitlines()
              if line.strip().endswith(".json") and Path(line.strip()).name.startswith("real_solve_"))
     row = json.loads(path.read_text(encoding="utf-8"))

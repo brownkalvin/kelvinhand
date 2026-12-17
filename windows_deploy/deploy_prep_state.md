@@ -82,3 +82,11 @@ win_env\Lib\site-packages\kociemba\__init__.py:21
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
 ======================== 12 passed, 1 warning in 2.93s ========================
+
+## Sprint 11 production-weight dry-run
+
+Staged all three Sprint 11 actors and validation.json. Model SHA-256 digests match the export manifest. Configured max_recoveries = 3 for the Windows supervisor guards.
+
+Native mock command: `.\win_env\Scripts\python.exe run_real_solver.py --mock --models models --scramble "R U R' U' F"`.
+
+Telemetry: `logs/real_solve_20261217_000731_599559.json`. Solved with 0 missed deadlines, 1 recovery, and actor calls {'turn_u': 33, 'yaw': 33, 'roll': 42}. Mean period 50.002 ms and mean compute 0.311 ms. Native Windows pytest: 12 passed. Physical hardware verification is pending.

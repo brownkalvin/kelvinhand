@@ -25,6 +25,7 @@ camera:
   white_balance: 4500
   max_age_s: 0.200
 supervisor:
+  max_recoveries: 3
   roll360_min_x_mm: 74.0
   lateral_max_y_mm: 18.0
   roll_action_scale: 0.375

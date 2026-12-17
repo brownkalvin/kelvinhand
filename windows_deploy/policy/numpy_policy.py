@@ -15,23 +15,35 @@ def array(data, key, shape):
 class NumpyPolicy:
     def __init__(self, path):
         with np.load(path, allow_pickle=False) as data:
-            self.mean = array(data, "obs_mean", (54,))
-            self.std = array(data, "obs_std", (54,))
-            self.clip = float(array(data, "obs_clip", ()))
-            self.activation = data["activation"].item()
-            start = 0 if "W_0" in data else 1
+            if "weight_0" in data:
+                self.mean = array(data, "mean", (54,))
+                self.std = array(data, "std", (54,))
+                self.clip = np.asarray(data["clip"], dtype=np.float32)
+                self.activation = "swish"  # Sprint 11 export_policies.py
+                start, weight, bias = 0, "weight", "bias"
+            else:
+                self.mean = array(data, "obs_mean", (54,))
+                self.std = array(data, "obs_std", (54,))
+                clip = float(array(data, "obs_clip", ()))
+                if clip <= 0:
+                    raise ValueError("Expected a positive observation clip")
+                self.clip = np.array([-clip, clip], dtype=np.float32)
+                self.activation = data["activation"].item()
+                start, weight, bias = (0 if "W_0" in data else 1), "W", "b"
             self.layers = tuple(
-                (array(data, f"W_{i}", (fan_in, fan_out)), array(data, f"b_{i}", (fan_out,)))
+                (array(data, f"{weight}_{i}", (fan_in, fan_out)), array(data, f"{bias}_{i}", (fan_out,)))
                 for i, (fan_in, fan_out) in enumerate(zip(DIMS, DIMS[1:]), start)
             )
-        if (self.std <= 0).any() or self.clip <= 0 or self.activation not in ("swish", "silu", "tanh"):
-            raise ValueError("Invalid observation normalization or unsupported activation")
+        if (self.std <= 0).any() or self.clip.shape != (2,) or np.isnan(self.clip).any() or self.clip[0] > self.clip[1]:
+            raise ValueError("Invalid observation normalization")
+        if self.activation not in ("swish", "silu", "tanh"):
+            raise ValueError("Unsupported activation")
 
     def act(self, obs_54):
         obs = np.asarray(obs_54, dtype=np.float32)
         if obs.shape != (54,) or not np.isfinite(obs).all():
             raise ValueError("Policy requires a finite float32 observation of shape (54,)")
-        value = np.clip((obs - self.mean) / self.std, -self.clip, self.clip)
+        value = np.clip((obs - self.mean) / self.std, *self.clip)
         for weights, bias in self.layers[:-1]:
             value = value @ weights + bias
             if self.activation == "tanh":
