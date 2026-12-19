@@ -8,7 +8,7 @@ Workspace root: `/home/kelga/robotics`
 | Path | Purpose |
 | --- | --- |
 | `/home/kelga/robotics/` | Active solver, SIL supervisor, evaluation, verification, and Gate 2 sprint scripts + top-level handoff docs. |
-| `/home/kelga/robotics/videos/` | Organized solve and primitive MP4 recordings (`solves_phase4/`, `solves_complete/`, `solves_incomplete/`, `primitives/`). See [videos/INDEX.md](videos/INDEX.md). |
+| `/home/kelga/robotics/videos/` | Organized solve and primitive MP4 recordings (`solves_phase4/`, `solves_complete/`, `solves_incomplete/`, `primitives/`). See `videos/INDEX.md` in the workspace. |
 | `/home/kelga/robotics/logs/` | Active training/checkpoint directories (`AmazingHandCube*`, never moved), named Phase 2–4 & Gate 2 benchmark suites, Gate 2 state docs and winner/decision JSONs, and handoff-referenced audit logs. |
 | `/home/kelga/robotics/logs/probes/` | Archived scratch probe directories (`phase4_*_<rand>`), diagnostic/solve `.log` & `.json` files, and `logs/probes/gate2/` (Gate 2 driver/probe/smoke logs, scratch JSONs, and smoke directories). |
 | `/home/kelga/robotics/logs/training_logs/` | Loose `.log` files from historical and Gate 2 PPO training runs. |
@@ -48,9 +48,9 @@ Workspace root: `/home/kelga/robotics`
 - `run_gate2_sprint5.py` — Gate 2 Sprint 5 supervisor upgrade & ablation runner (`phase1`, `reseat`, `route`).
 
 ### Documentation
-- `WORKSPACE_INDEX.md` — This workspace map.
-- `AMAZINGHAND_HANDOFF.md` — Project handoff, solver architecture, and reproduction commands.
-- `AMAZINGHAND_FULL_SOLVE_REPORT.md` — Detailed report on full-solve integration.
+- [Workspace index](WORKSPACE_INDEX.md) — This workspace map.
+- [Project handoff](AMAZINGHAND_HANDOFF.md) — Solver architecture and reproduction commands.
+- [Full-solve report](../reports/AMAZINGHAND_FULL_SOLVE_REPORT.md) — Full-solve integration.
 - `videos/INDEX.md` — Full catalog of organized videos.
 
 ---

@@ -3,3 +3,6 @@ __pycache__/
 .pytest_cache/
 windows_deploy/win_env/
 windows_deploy/logs/pip_cache/
+windows_deploy/logs/kociemba_build/
+windows_deploy/logs/mock_models/
+windows_deploy/logs/tmp/

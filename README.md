@@ -1,6 +1,6 @@
 # KelvinHand
 
-KelvinHand uses Pollen Robotics’ open-source Amazing Hand to solve scrambled 3×3 Rubik’s Cubes in MuJoCo. The project combines a Kociemba move planner, three learned manipulation skills, and a supervisor that checks whether each movement succeeded before progressing. It also includes a native Windows deployment stack for the eight Feetech SCS0009 servos, a GAN i4 Leap smart cube, and an overhead USB webcam. [Solver handoff](AMAZINGHAND_HANDOFF.md) · [Windows bring-up](windows_deploy/README_BRINGUP.md)
+KelvinHand uses Pollen Robotics’ open-source Amazing Hand to solve scrambled 3×3 Rubik’s Cubes in MuJoCo. The project combines a Kociemba move planner, three learned manipulation skills, and a supervisor that checks whether each movement succeeded before progressing. It also includes a native Windows deployment stack for the eight Feetech SCS0009 servos, a GAN i4 Leap smart cube, and an overhead USB webcam. [Solver handoff](docs/AMAZINGHAND_HANDOFF.md) · [Windows bring-up](windows_deploy/README_BRINGUP.md)
 
 ## How it works
 
@@ -10,7 +10,7 @@ The solver plans face turns from the cube’s sticker state. **Yaw** and **Roll*
 
 | Challenge | What the sprints found |
 | --- | --- |
-| **Contact, friction, and magnetic detents** | Keeping one continuous split-cube contact model exposed uncommanded layer slips during whole-cube rotation. The first recorded fixed-physics full-scramble attempt verified only one of 19 planned moves. Later stress tests included variable friction and detent strength, servo torque and slew limits, a 50 ms command delay, and gyro noise and drift. [Early full-solve report](AMAZINGHAND_FULL_SOLVE_REPORT.md) |
+| **Contact, friction, and magnetic detents** | Keeping one continuous split-cube contact model exposed uncommanded layer slips during whole-cube rotation. The first recorded fixed-physics full-scramble attempt verified only one of 19 planned moves. Later stress tests included variable friction and detent strength, servo torque and slew limits, a 50 ms command delay, and gyro noise and drift. [Early full-solve report](reports/AMAZINGHAND_FULL_SOLVE_REPORT.md) |
 | **Handoffs between learned skills** | A cube could drift toward the rear edge of the palm during Yaw or land off-center before Roll. Four forward rolls preserve the cube’s nominal orientation while shifting its seat. Those guards helped lift the development panel from 13/20 in Sprint 8 to 14/20 in Sprint 9. [Sprint 8 taxonomy](reports/sprint8_13of20_taxonomy.md) · [Sprint 9 taxonomy](reports/sprint9_14of20_taxonomy.md) |
 | **Primitive scores did not predict full solves** | Sprint 9’s polished Roll checkpoint reached 127/128 on the isolated delayed Warp check, then managed 9/20 with two drops in full solves. Sprint 10 retained the earlier stack at 14/20 on development seeds and 6/10 on unseen seeds. All four holdout failures were Roll detent slips or timeouts. [Sprint 9 results](reports/gate2_sprint9_state.md) · [Sprint 10 holdout taxonomy](reports/sprint10_holdout_taxonomy.md) |
 | **Recovering after an in-hand failure** | Sprint 11 added up to three sensor-guided recoveries per simulated solve. After a timeout or a small detent slip, the supervisor can relax the fingers, let the layer settle, reconcile the observed state, and replan. This improved stress performance from 55/100 to 72/100 with zero drops in both runs. [Sprint 11 bring-up report](deploy/HARDWARE_BRINGUP_REPORT.md) |
@@ -27,6 +27,17 @@ The solver plans face turns from the cube’s sticker state. **Yaw** and **Roll*
 The nominal result cleared the 45/50 target. The closed-loop stress result fell short of 85/100, and SIL fell short of 42/50 with zero drops. The standalone NumPy actors matched the deterministic Brax policies within `2 × 10⁻⁶` across 200 test observations per actor. Mean inference in the SIL run was 0.180 ms. [Benchmark and export evidence](deploy/HARDWARE_BRINGUP_REPORT.md)
 
 The Windows mock solved a five-move scramble using all three exported actors, with one recovery and zero missed 50 ms deadlines. Physical servo calibration, live BLE and camera checks, and a physical end-to-end solve remain open. [Mock telemetry](windows_deploy/logs/real_solve_20261217_000731_599559.json) · [Deployment checklist](windows_deploy/README_BRINGUP.md)
+
+## Repository layout
+
+| Path | Contents |
+| --- | --- |
+| [`docs/`](docs/) | Solver handoff, workspace index, and upstream assembly and printing guides |
+| [`reports/`](reports/) and [`benchmarks/`](benchmarks/) | Sprint notes, benchmark summaries, and failure taxonomies |
+| [`assets/`](assets/), [`cad/`](cad/), and [`demos/`](demos/) | Images, mechanical designs, and recorded simulation demos |
+| [`rss2025/`](rss2025/) and [`checkpoints/`](checkpoints/) | Training code, task environments, and policy checkpoints |
+| [`deploy/`](deploy/) and [`windows_deploy/`](windows_deploy/) | NumPy actor exports, SIL helpers, and the Windows hardware stack |
+| [`solve_sim.py`](solve_sim.py), [`solve_sim_sil.py`](solve_sim_sil.py), and [`run_gate2_final_evals.sh`](run_gate2_final_evals.sh) | Root entry points for simulation, SIL, and regression evaluation |
 
 Project is licensed under [Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0)
 

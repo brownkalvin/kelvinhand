@@ -1,10 +1,12 @@
 # AmazingHand Rubik’s Cube project handoff
 
+Paths beginning with `logs/` refer to the original robotics workspace and identify artifacts recorded there.
+
 Updated 14 December 2026. Workspace root `/home/kelga/robotics`. Paths below are relative to that root.
 
 ## Current state
 
-**The default solver now uses one fixed split-cube contact model throughout each run.** All finger colliders stay active and friction stays at the scene values. The layer hinge remains free. Magnetic detent torque is applied at every 5 ms physics step. The solver executes a single trajectory and stops if a whole-cube motion dislodges the layer or a turn passes the intended detent. At `k_detent=0.006`, the archived three-turn scramble’s first yaw succeeded, then the roll displaced the layer by 62.2° and the solver stopped on move 1. [Fixed-physics log](logs/solve_realistic.log)
+**The default solver now uses one fixed split-cube contact model throughout each run.** All finger colliders stay active and friction stays at the scene values. The layer hinge remains free. Magnetic detent torque is applied at every 5 ms physics step. The solver executes a single trajectory and stops if a whole-cube motion dislodges the layer or a turn passes the intended detent. At `k_detent=0.006`, the archived three-turn scramble’s first yaw succeeded, then the roll displaced the layer by 62.2° and the solver stopped on move 1. Fixed-physics log (`logs/solve_realistic.log`)
 
 At a fixed `k_detent=0.008`, the one-face `F` scramble solved in 9.0 seconds with zero drops. It used yaw, roll, and TurnU. The magnetic layer settled at 89.9° after the controller held the last finger targets. At the same setting, the three-move `U R F` scramble completed the first face move and stopped when the next roll dislodged the layer.
 
@@ -12,18 +14,18 @@ The **19-move full solve** below is an archived demo under the previous per-skil
 
 | Artifact | What it shows |
 | --- | --- |
-| [Fixed-physics one-face solve](logs/solve_realistic_F.mp4) and [log](logs/solve_realistic_F.log) | Scramble `F`, solution `F'`, uninterrupted yaw + roll + turn in 9.0 s at fixed `k_detent=0.008` |
-| [Fixed-physics attempt](logs/solve_realistic_incomplete.mp4) and [log](logs/solve_realistic.log) | Continuous execution with the free magnetic hinge, showing the layer slip |
-| [Archived full solve video](logs/solve_full_20move.mp4) and [log](logs/solve_full_20move.log) | Demo settings, 20 scramble moves, 19 solution moves, 2:16 video with the improved side view |
-| [Archived three-turn video](logs/solve_3turn_recovered.mp4) and [log](logs/solve_3turn_recovered.log) | Demo settings, scramble `U' R F'`, solution `F R' U`, 21.4 s of simulation time, zero drops |
-| [Fine-tuned roll video](logs/AmazingHandCubeReorient-20261214-141830-reorient-roll90-warmstart.hA5lOZs7/rollout_clockwise_90.mp4) | One clockwise quarter-turn in 1.25 s, followed by half-speed playback |
-| [Held-out roll evaluation](logs/AmazingHandCubeReorient-20261214-141830-reorient-roll90-warmstart.hA5lOZs7/held_out_eval.json) and [training log](logs/reorient-roll90-warmstart.hA5lOZs7.log) | Original checkpoint and all four saved fine-tune checkpoints evaluated on the same 128 starts |
+| Fixed-physics one-face solve (`logs/solve_realistic_F.mp4`) and log (`logs/solve_realistic_F.log`) | Scramble `F`, solution `F'`, uninterrupted yaw + roll + turn in 9.0 s at fixed `k_detent=0.008` |
+| Fixed-physics attempt (`logs/solve_realistic_incomplete.mp4`) and log (`logs/solve_realistic.log`) | Continuous execution with the free magnetic hinge, showing the layer slip |
+| Archived full solve video (`logs/solve_full_20move.mp4`) and log (`logs/solve_full_20move.log`) | Demo settings, 20 scramble moves, 19 solution moves, 2:16 video with the improved side view |
+| Archived three-turn video (`logs/solve_3turn_recovered.mp4`) and log (`logs/solve_3turn_recovered.log`) | Demo settings, scramble `U' R F'`, solution `F R' U`, 21.4 s of simulation time, zero drops |
+| Fine-tuned roll video (`logs/AmazingHandCubeReorient-20261214-141830-reorient-roll90-warmstart.hA5lOZs7/rollout_clockwise_90.mp4`) | One clockwise quarter-turn in 1.25 s, followed by half-speed playback |
+| Held-out roll evaluation (`logs/AmazingHandCubeReorient-20261214-141830-reorient-roll90-warmstart.hA5lOZs7/held_out_eval.json`) and training log (`logs/reorient-roll90-warmstart.hA5lOZs7.log`) | Original checkpoint and all four saved fine-tune checkpoints evaluated on the same 128 starts |
 
 `logs/solve_3move.mp4` is the earlier failed recording. It timed out on the first flip. `solve_3turn_recovered.mp4` is the successful recording of that exact scramble.
 
 ## How the solver works
 
-[solve_sim.py](solve_sim.py) owns the supervisor, Kociemba integration, sticker model, native MuJoCo execution, and video rendering.
+[solve_sim.py](../solve_sim.py) owns the supervisor, Kociemba integration, sticker model, native MuJoCo execution, and video rendering.
 
 - Kociemba takes the simulated 54-facelet state. The supervisor tracks each target face by its center color as the hand turns the whole cube. It finds a route to bring that face to world `+Z` using the saved clockwise roll around world `+X` and the positive yaw around world `+Z`.
 - The TurnU policy moves the top layer in positive 90° increments. From above, this is counterclockwise. A prime move uses one increment, a half-turn uses two, and a clockwise move uses three.
